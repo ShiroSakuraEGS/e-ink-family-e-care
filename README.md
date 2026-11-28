@@ -6,9 +6,9 @@
 
 ## 專案結構概覽
 
-- **[`family-e-care/`](file:///C:/Users/Anubis.Chan/Downloads/E%20ink/e-badge-platform/family-e-care)**：**Family e-Care 遠端家庭關懷電子紙系統 Prototype**。
-  - 雙視圖設計：左側手機遠端 App（輪播、排程、圖像 Emoji 設計、設定、資料庫追蹤）＋ 右側 3.6 吋實體裝置擬真模擬器。
-  - 每 5 分鐘自動輪詢、綠色 LED 呼吸閃爍提示、Web Audio 可愛蜂鳴聲、實體按鈕確認與 3.8 秒電子紙顆粒刷新。
+- **[`family-e-care/`](family-e-care)**：與倉庫根目錄相同的 **E-CARE** 網頁原型（家屬手機＋客廳裝置模擬器）。倉庫名稱與 GitHub Pages 路徑維持不變。
+  - 5.65 吋、600×448 橫向面板，外框比面板大。紙上只用黑、紅、白、黃，只顯示發送時間與訊息本體。
+  - 已連上 Wi-Fi 時，按「讀取」才更新紙面。頁面開著且沒人碰裝置時，每 3 分鐘檢查一次；有新訊息才亮綠燈並響一聲。訊息與常用／重要資料夾只存在瀏覽器本機。
 - **[`frontend/`](file:///C:/Users/Anubis.Chan/Downloads/E%20ink/e-badge-platform/frontend)**：可直接託管於 **GitHub Pages** 的靜態網站。
   - 使用原生 Web Serial API，免裝驅動插上 USB 即可直連 Tx 板進行刷卡。
   - 內建純 JavaScript 版 Floyd-Steinberg 6 色色彩抖動引擎與 180 度自動旋轉。

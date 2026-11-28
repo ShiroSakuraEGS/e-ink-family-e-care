@@ -32,11 +32,11 @@ e-badge-platform/
 │   ├── ARCHITECTURE.md                  # 系統整合拓撲與低功耗狀態機架構書
 │   ├── PRODUCT_KNOWLEDGE_BASE.md        # 完整產品知識庫 (硬體規格/SOP/排錯)
 │   └── PROTOCOL_REVERSE_ENGINEERING.md  # 官方 ST_Badge.exe 逆向成果與通訊協定
-├── family-e-care/                       # Family E-Care 原型 (雙視圖互動系統)
-│   ├── index.html                       # 遠端 App ＋ 客廳 3.6/4.01” 電子紙擬真模擬器
-│   ├── style.css                        # 現代家庭 UI、LED 呼吸燈、3.8s 電子紙顆粒刷新特效
-│   ├── app.js                           # 輪播/排程/設計器、Web Audio 蜂鳴器、5分輪詢、按鍵回報
-│   └── README.md                        # 原型操作與驗收指南
+├── family-e-care/                       # 與根目錄相同的 E-CARE 網頁原型副本（路徑不改名）
+│   ├── index.html                       # 家屬手機 ＋ 5.65 吋客廳裝置模擬器
+│   ├── style.css                        # 手機介面、裝置外框、四色紙面
+│   ├── app.js                           # 讀取、3 分鐘檢查、排程、本機已發送、字型
+│   └── README.md                        # 原型操作說明
 ├── frontend/                            # 備用之 Web Serial 直連工程控制台 (GitHub Pages)
 │   ├── index.html                       # 瀏覽器免驅動直連面板
 │   ├── app.js                           # Web Serial 傳輸狀態機、前端 Floyd-Steinberg 6色抖動
