@@ -18,6 +18,10 @@ test("頁面不再出現家屬，讀取成功後提示改為客廳已讀取", as
   await expect(page).toHaveTitle(/E-CARE/);
   expect(await page.title()).not.toMatch(/家屬|Family/);
 
+  await page.locator("#registerName").fill("文案檢查");
+  await page.getByRole("button", { name: "建立這個家庭" }).click();
+  await expect(page.locator("#authGate")).toBeHidden();
+
   await page.getByRole("button", { name: "設定" }).click();
   await page.locator("#cfgWifiSsid").fill("客廳網路");
   await page.getByRole("button", { name: "模擬貼近寫入" }).click();

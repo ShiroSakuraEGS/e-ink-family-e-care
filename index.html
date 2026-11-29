@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=JetBrains+Mono:wght@500;700&family=Noto+Sans+TC:wght@400;700&family=Noto+Serif+TC:wght@400;700&display=swap" rel="stylesheet">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="style.css?v=4.0">
+  <link rel="stylesheet" href="style.css?v=5.0">
 </head>
 <body>
   <a class="skip-link" href="#main-content">跳到主要內容</a>
@@ -76,7 +76,7 @@
           <div class="app-top-header">
             <div class="app-room-info">
               <span class="room-pill">客廳電子紙</span>
-              <h2>客廳裝置</h2>
+              <h2 id="roomTitle">客廳裝置</h2>
             </div>
             <div class="device-live-pill" id="appConnStatus">未連上 Wi-Fi</div>
           </div>
@@ -90,6 +90,31 @@
           <p class="app-notice" id="appNotice" role="status" hidden></p>
 
           <div class="phone-scroll-body">
+            <section id="authGate" class="auth-gate" hidden>
+              <div class="content-header-card">
+                <h3>進入家庭</h3>
+                <p>這是本機示範帳號，資料只存在這個瀏覽器，沒有連到伺服器，也不能在別的手機自動登入。</p>
+              </div>
+              <div class="auth-switch" role="tablist" aria-label="註冊或登入">
+                <button type="button" id="btnShowRegister" class="filter-chip active" role="tab" aria-selected="true">註冊</button>
+                <button type="button" id="btnShowLogin" class="filter-chip" role="tab" aria-selected="false">登入</button>
+              </div>
+              <form class="modern-card" id="registerForm" autocomplete="off">
+                <label class="studio-label" for="registerName">家庭名稱</label>
+                <input type="text" id="registerName" class="modern-input" maxlength="40" autocomplete="off" placeholder="例如王家客廳">
+                <button type="submit" class="btn-solid-primary btn-block">建立這個家庭</button>
+              </form>
+              <form class="modern-card" id="loginForm" autocomplete="off" hidden>
+                <label class="studio-label" for="loginName">家庭名稱</label>
+                <input type="text" id="loginName" class="modern-input" maxlength="40" autocomplete="off" placeholder="輸入已有的家庭名稱">
+                <p class="label-hint" id="knownFamilyLabel">或選擇這個瀏覽器裡的家庭</p>
+                <div class="known-families" id="knownFamilyList" role="group" aria-labelledby="knownFamilyLabel"></div>
+                <button type="submit" class="btn-solid-primary btn-block">進入這個家庭</button>
+              </form>
+              <p class="app-notice" id="authNotice" role="status"></p>
+            </section>
+
+            <div id="appTabs">
             <div id="tab-designer" class="tab-content active">
               <div class="card-stage-container">
                 <p class="preview-note">上紙預覽。紙上只會有發送時間與這段內文。</p>
@@ -161,12 +186,13 @@
             <div id="tab-sent" class="tab-content">
               <div class="content-header-card">
                 <h3>發過的訊息</h3>
-                <p>送出當下就記在這台裝置裡。常用與重要也只存在這台裝置，沒有上傳雲端。</p>
+                <p>每一則都標出目前走到哪一步：已排程或已發送、已顯示、已確定收到。只存在這個家庭的這台瀏覽器裡。</p>
               </div>
               <div class="stats-counter-grid">
-                <div class="stat-card"><span class="stat-val" id="statSent">0</span><span class="stat-name">已送出</span></div>
-                <div class="stat-card"><span class="stat-val" id="statRead">0</span><span class="stat-name">已讀取</span></div>
-                <div class="stat-card"><span class="stat-val" id="statUnread">0</span><span class="stat-name">尚未讀取</span></div>
+                <div class="stat-card"><span class="stat-val" id="statScheduled">0</span><span class="stat-name">已排程</span></div>
+                <div class="stat-card"><span class="stat-val" id="statSent">0</span><span class="stat-name">已發送</span></div>
+                <div class="stat-card"><span class="stat-val" id="statDisplayed">0</span><span class="stat-name">已顯示</span></div>
+                <div class="stat-card"><span class="stat-val" id="statConfirmed">0</span><span class="stat-name">已確定收到</span></div>
               </div>
               <div class="filter-row" id="sentFilters" role="tablist" aria-label="資料夾">
                 <button type="button" class="filter-chip active" data-folder="all">全部</button>
@@ -217,6 +243,14 @@
             </div>
 
             <div id="tab-settings" class="tab-content">
+              <div class="modern-card" id="familyCard">
+                <h4>目前的家庭</h4>
+                <p class="family-name" id="currentFamilyName">—</p>
+                <p class="font-note">每個家庭一份帳號、一台裝置。沒有密碼，也不能在別的手機自動登入。</p>
+                <p class="font-note" id="migrationNote" hidden></p>
+                <button type="button" id="btnLogout" class="btn-ghost btn-block">登出</button>
+                <p class="font-note">登出只會離開。這個家庭的訊息、排程與紙面狀態仍留在這台瀏覽器。</p>
+              </div>
               <div class="content-header-card">
                 <h3>連線</h3>
                 <p>第一次把家裡的 Wi-Fi 寫進裝置。日常收訊走 Wi-Fi。密碼不會被保存，也不會印在紙上。</p>
@@ -234,15 +268,18 @@
                 <ul class="spec-list">
                   <li>面板：5.65 吋、600×448、橫向。只用黑、紅、白、黃。</li>
                   <li>未碰裝置時，每 3 分鐘檢查一次。有新訊息才亮綠燈並響一聲，紙面要按讀取才更新。</li>
-                  <li>訊息、常用與重要都在這台瀏覽器裡，沒有雲端。</li>
+                  <li>每個家庭的訊息、常用與重要都在這台瀏覽器裡，沒有雲端，也沒有密碼。</li>
+                  <li>紙面已顯示這一則、且沒有更新的訊息時，再按一次讀取才是已確定收到。</li>
                   <li>目標售價仍希望在 NT$2,000 以內。這裡還沒有接到真正的電子紙。</li>
                 </ul>
               </div>
-              <button type="button" id="btnClearData" class="btn-ghost btn-block">清空本機資料</button>
+              <button type="button" id="btnClearData" class="btn-ghost btn-block">清空這個家庭的本機資料</button>
+              <button type="button" id="btnClearAllFamilies" class="btn-ghost btn-block">清除這個瀏覽器裡的全部家庭</button>
+            </div>
             </div>
           </div>
 
-          <nav class="app-bottom-bar" aria-label="E-CARE 手機功能">
+          <nav class="app-bottom-bar" id="appNav" aria-label="E-CARE 手機功能">
             <button type="button" class="nav-tab-item active" data-tab="tab-designer" aria-current="page">關懷卡</button>
             <button type="button" class="nav-tab-item" data-tab="tab-sent">已發送</button>
             <button type="button" class="nav-tab-item" data-tab="tab-schedule">排程</button>
@@ -296,6 +333,7 @@
             </div>
             <div class="shell-side">
               <button type="button" id="btnDeviceRead" class="read-key">讀取</button>
+              <p class="read-hint">沒有更新的訊息時，再按一次即為已確定收到。</p>
               <p class="shell-brand">E-CARE</p>
               <p class="shell-port">Type-C</p>
             </div>
@@ -308,7 +346,7 @@
           <div class="bench-actions">
             <button type="button" id="btnDevPoll" class="btn-sm">立即做一次背景檢查</button>
             <button type="button" id="btnDevMelody" class="btn-sm">試聽通知旋律</button>
-            <button type="button" id="btnDevClear" class="btn-sm">清空本機資料</button>
+            <button type="button" id="btnDevClear" class="btn-sm">清空這個家庭</button>
           </div>
           <p>旋律播放次數：<span id="melodyCount">0</span></p>
           <p>上次檢查：<span id="lastCheckResult">尚未檢查</span></p>
@@ -317,6 +355,6 @@
       </section>
     </main>
   </div>
-  <script src="app.js?v=4.0"></script>
+  <script src="app.js?v=5.0"></script>
 </body>
 </html>
