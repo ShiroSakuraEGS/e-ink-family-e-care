@@ -18,3 +18,7 @@ Thumbs.db
 # 暫存測試檔
 *.log
 *.tmp
+node_modules/
+test-results/
+playwright-report/
+blob-report/
