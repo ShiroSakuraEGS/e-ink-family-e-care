@@ -1,49 +1,44 @@
-# Bagi (NFC) 3.6” Spectra 6 電子名牌整合專案 (e-Badge Platform)
+# E-CARE
 
-本專案提供一套從 **網頁瀏覽器直連 (Web Serial API)** 到 **雲端影像處理 (Render)** 與 **名牌資料庫 (Supabase)** 的完整全端解決方案，完全相容於元太科技 (E Ink) 3.6 吋 Spectra 6 NFC 電子紙評估套件。
+把一句話從手機送到客廳電子紙的瀏覽器原型。GitHub Pages 直接開啟倉庫根目錄的 `index.html`：左邊是手機，右邊是客廳裝置。
 
----
+這還不是量產韌體。紙面、綠燈與提示音都在瀏覽器裡模擬，沒有接到真正的電子紙或蜂鳴器。
 
-## 專案結構概覽
+## 現在畫面上有什麼
 
-- **[`family-e-care/`](family-e-care)**：與倉庫根目錄相同的 **E-CARE** 網頁原型（家屬手機＋客廳裝置模擬器）。倉庫名稱與 GitHub Pages 路徑維持不變。
-  - 5.65 吋、600×448 橫向面板，外框比面板大。紙上只用黑、紅、白、黃，只顯示發送時間與訊息本體。
-  - 已連上 Wi-Fi 時，按「讀取」才更新紙面。頁面開著且沒人碰裝置時，每 3 分鐘檢查一次；有新訊息才亮綠燈並響一聲。訊息與常用／重要資料夾只存在瀏覽器本機。
-- **[`frontend/`](file:///C:/Users/Anubis.Chan/Downloads/E%20ink/e-badge-platform/frontend)**：可直接託管於 **GitHub Pages** 的靜態網站。
-  - 使用原生 Web Serial API，免裝驅動插上 USB 即可直連 Tx 板進行刷卡。
-  - 內建純 JavaScript 版 Floyd-Steinberg 6 色色彩抖動引擎與 180 度自動旋轉。
-  - 支援單機離線操作，亦可啟用 Supabase 雲端同步。
-- **[`backend/`](file:///C:/Users/Anubis.Chan/Downloads/E%20ink/e-badge-platform/backend)**：以 FastAPI 構建的微服務，支援一鍵部署至 **Render** 雲端平台。
-  - 提供批次名牌合成與 120,000 Bytes `.bin` 格式生成 API。
-  - 內含 `render.yaml` Blueprint 規格檔。
-- **[`supabase/`](file:///C:/Users/Anubis.Chan/Downloads/E%20ink/e-badge-platform/supabase)**：雲端後台資料庫與檔案儲存綱要。
-  - 包含名牌名冊、活動版型、傳輸稽核日誌與 Storage Buckets 設定。
+- **一顆讀取鍵。** 裝置上只有「讀取」。已連上 Wi-Fi 且有新訊息時，按下去才更新紙面；手機上的提示會改成「客廳已讀取」，與動態島一致。沒有新訊息時紙面維持原樣。
+- **三分鐘檢查。** 這個分頁開著、而且沒有人按讀取時，每 3 分鐘檢查一次。有新訊息才亮綠燈並響一聲；同一則在按下讀取之前不會再響。沒有新訊息則不亮、不響、不換紙。未連上 Wi-Fi 時不會假裝收到訊息。
+- **已發送。** 按「送到客廳」的當下就記在這台瀏覽器，可放進常用或重要，也可以重發。沒有上傳雲端。
+- **四色紙面。** 5.65 吋、600×448、橫向。只用黑、紅、白、黃。紙上只有發送時間（台北時間）與訊息本體。
+- **字型。** 可選 Noto Sans TC、Noto Serif TC、霞鶩文楷 TC、清松手寫體 1（圓潤）／2（秀氣）／5（行楷）、辰宇落雁體、Atkinson Hyperlegible，以及字級與該字型有提供的字重。內嵌字型的授權在 `assets/fonts/`。
+- **開發檢查。** 網址加上 `?dev=1` 才看得到「立即做一次背景檢查」、試聽通知旋律與清空本機資料。
 
----
+開場動畫只出現在手機，可略過。系統若設定減少動態，則不播放淡出。
 
-## 快速本機預覽 (GitHub Pages 前端)
+## 已知限制
 
-您可以透過任何靜態檔案伺服器預覽前端頁面：
+- 排程只在這個分頁開著、而且台北時間正好走到那一分鐘時才會送出。分頁關掉之後不會在背景補送，錯過的那一分鐘要等明天。
+- 沒有接到真正的電子紙，蜂鳴器也沒有用實機聽過。提示音是瀏覽器裡的振盪器。
+- 訊息、常用、重要、排程與 Wi-Fi 名稱存在這台瀏覽器的 `localStorage`（鍵名 `ecare_*`）。Wi-Fi 密碼不會被保存。
+- 標題與署名只留在手機紀錄，不印上紙。
 
-```powershell
-# 在 frontend 目錄下啟動本機伺服器
-cd "C:\Users\Anubis.Chan\Downloads\E ink\e-badge-platform\frontend"
-python -m http.server 8000
+## 本機預覽
+
+在倉庫根目錄執行：
+
+```bash
+python3 -m http.server 8000
 ```
 
-開啟瀏覽器（推薦 Chrome 或 Edge）造訪 `http://localhost:8000`：
-1. 插上 Micro-USB 連接 Tx 板。
-2. 點擊 **「連接 USB Tx 發射板」**。
-3. 點擊 **「載入範例名牌」** 或上傳自訂圖片。
-4. 將 Rx 板對準 Tx 板紅框，點擊 **「配對裝置 (Pairing)」**。
-5. 點擊 **「開始傳輸 (Start Send)」**，觀察進度條直到傳輸完畢！
+用瀏覽器打開 `http://127.0.0.1:8000`。
 
----
+`family-e-care/` 是同一份頁面的副本。倉庫名稱與 Pages 路徑維持不變。
 
-## 相關核心規格文件
+檢查頁面文案與讀取後提示：
 
-- [**HARDWARE_SPEC_AND_BOM.md (產品規格說明書與完整物料清單 BOM)**](file:///C:/Users/Anubis.Chan/Downloads/E%20ink/e-badge-platform/docs/HARDWARE_SPEC_AND_BOM.md)
-- [AGENTS.md (專案開發與多 Agent 協作規範)](file:///C:/Users/Anubis.Chan/Downloads/E%20ink/e-badge-platform/AGENTS.md)
-- [產品知識庫 (Product Knowledge Base)](file:///C:/Users/Anubis.Chan/Downloads/E%20ink/e-badge-platform/docs/PRODUCT_KNOWLEDGE_BASE.md)
-- [系統整合架構書 (System Architecture)](file:///C:/Users/Anubis.Chan/Downloads/E%20ink/e-badge-platform/docs/ARCHITECTURE.md)
-- [ST_Badge.exe 逆向工程與通訊協定規範書](file:///C:/Users/Anubis.Chan/Downloads/E%20ink/e-badge-platform/docs/PROTOCOL_REVERSE_ENGINEERING.md)
+```bash
+PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm install
+npx playwright test
+```
+
+測試使用本機已安裝的 Chrome，上面的環境變數是為了安裝時不要再下載一份瀏覽器。

@@ -478,6 +478,7 @@ function pressRead() {
   renderSent();
   updateBanner();
   openIsland("客廳已讀取", `${taipeiParts().hm} 紙面已換成新的一則`);
+  notify("客廳已讀取");
   logSim("讀取：紙面已更新，沒有再播放通知旋律。");
   return "updated";
 }

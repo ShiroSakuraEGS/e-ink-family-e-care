@@ -1,0 +1,11 @@
+{
+  "name": "e-care-prototype",
+  "private": true,
+  "description": "E-CARE 網頁原型的瀏覽器檢查",
+  "scripts": {
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.57.0"
+  }
+}
