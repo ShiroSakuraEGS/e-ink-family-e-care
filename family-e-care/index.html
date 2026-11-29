@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=JetBrains+Mono:wght@500;700&family=Noto+Sans+TC:wght@400;700&family=Noto+Serif+TC:wght@400;700&display=swap" rel="stylesheet">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="style.css?v=5.0">
+  <link rel="stylesheet" href="style.css?v=6.0">
 </head>
 <body>
   <a class="skip-link" href="#main-content">跳到主要內容</a>
@@ -116,6 +116,11 @@
 
             <div id="appTabs">
             <div id="tab-designer" class="tab-content active">
+              <div class="card-mode-switch" role="tablist" aria-label="關懷卡模式">
+                <button type="button" id="btnModeQuick" class="filter-chip active" role="tab" aria-selected="true">快速發送</button>
+                <button type="button" id="btnModeLayout" class="filter-chip" role="tab" aria-selected="false">排版設計</button>
+              </div>
+              <div id="quickStudio">
               <div class="card-stage-container">
                 <p class="preview-note">上紙預覽。紙上只會有發送時間與這段內文。</p>
                 <div class="canvas-wrapper-landscape">
@@ -180,6 +185,95 @@
                 </div>
 
                 <button type="button" id="btnSendBottom" class="btn-action-send">送到客廳裝置</button>
+              </div>
+              </div>
+
+              <div id="layoutStudio" hidden>
+                <p class="preview-note">與紙面同比例。上方時間列送出後才會顯示真正時間，不能編輯，內容也排不進去。</p>
+                <div class="layout-stage" id="layoutStage">
+                  <div class="layout-timebar" id="layoutTimebar" role="note">發送後顯示時間</div>
+                  <div class="layout-board" id="layoutBoard" aria-label="排版畫布"></div>
+                </div>
+                <p class="label-hint">點一下選取，再點一下即可打字。按住拖移，右下角可縮放。</p>
+                <div class="canvas-action-toolbar">
+                  <button type="button" id="btnSendLayout" class="btn-tool-send">送到客廳</button>
+                  <button type="button" id="btnLayoutUndo" class="btn-tool-sync" disabled>復原</button>
+                  <button type="button" id="btnLayoutRedo" class="btn-tool-sync" disabled>重做</button>
+                </div>
+
+                <div class="studio-panel">
+                  <div class="form-section">
+                    <label class="studio-label" for="layoutTitle">標題</label>
+                    <input type="text" id="layoutTitle" class="modern-input" placeholder="只留在手機裡，不印上紙" autocomplete="off">
+                  </div>
+                  <div class="form-section">
+                    <span class="studio-label" id="layoutAddLabel">加入</span>
+                    <div class="layout-tool-row" role="group" aria-labelledby="layoutAddLabel">
+                      <button type="button" id="btnAddText" class="font-chip">文字框</button>
+                      <button type="button" id="btnAddRect" class="font-chip">矩形</button>
+                      <button type="button" id="btnAddRound" class="font-chip">圓角矩形</button>
+                      <button type="button" id="btnAddEllipse" class="font-chip">圓／橢圓</button>
+                      <button type="button" id="btnAddLine" class="font-chip">直線</button>
+                      <button type="button" id="btnToggleFrame" class="font-chip">畫布邊框</button>
+                    </div>
+                  </div>
+                  <div class="form-section">
+                    <div class="section-label-row">
+                      <span class="studio-label" id="layoutIconLabel">四色貼圖</span>
+                      <span class="label-hint">點一下就放到畫布</span>
+                    </div>
+                    <div class="icon-picker" id="layoutIconPicker" role="group" aria-labelledby="layoutIconLabel"></div>
+                  </div>
+                  <div class="form-section">
+                    <span class="studio-label" id="layoutTemplateLabel">空白模板</span>
+                    <div class="layout-tool-row" id="layoutTemplates" role="group" aria-labelledby="layoutTemplateLabel">
+                      <button type="button" class="font-chip" data-template="center">置中大字</button>
+                      <button type="button" class="font-chip" data-template="split">左文右圖</button>
+                      <button type="button" class="font-chip" data-template="remind">提醒卡</button>
+                      <button type="button" class="font-chip" data-template="border">邊框問候卡</button>
+                      <button type="button" class="font-chip" data-template="stack">上下兩段</button>
+                    </div>
+                    <p class="font-note">模板只有框線和空白文字框，不會預先寫上人名或句子。</p>
+                  </div>
+                  <div id="layoutInspector" hidden>
+                    <p class="studio-label" id="layoutSelectionLabel">已選取</p>
+                    <div id="layoutTextTools">
+                      <label class="sub-label" for="layoutFont">字型</label>
+                      <select id="layoutFont" class="modern-select"></select>
+                      <p class="font-note" id="layoutFontNote"></p>
+                      <span class="sub-label" id="layoutWeightLabel">字重</span>
+                      <div class="font-toggle-group" id="layoutWeight" role="group" aria-labelledby="layoutWeightLabel"></div>
+                      <span class="sub-label" id="layoutSizeLabel">字級</span>
+                      <div class="font-toggle-group" id="layoutSize" role="group" aria-labelledby="layoutSizeLabel"></div>
+                      <span class="sub-label" id="layoutAlignLabel">對齊</span>
+                      <div class="font-toggle-group" id="layoutAlign" role="group" aria-labelledby="layoutAlignLabel">
+                        <button type="button" class="font-chip" data-align="left">靠左</button>
+                        <button type="button" class="font-chip" data-align="center">置中</button>
+                        <button type="button" class="font-chip" data-align="right">靠右</button>
+                      </div>
+                      <span class="sub-label" id="layoutInkLabel">文字顏色</span>
+                      <div class="ink-picker" id="layoutTextColor" role="group" aria-labelledby="layoutInkLabel"></div>
+                    </div>
+                    <div id="layoutShapeTools">
+                      <span class="sub-label" id="layoutFillLabel">填色</span>
+                      <div class="ink-picker" id="layoutFill" role="group" aria-labelledby="layoutFillLabel"></div>
+                      <span class="sub-label" id="layoutStrokeLabel">描邊</span>
+                      <div class="ink-picker" id="layoutStroke" role="group" aria-labelledby="layoutStrokeLabel"></div>
+                      <span class="sub-label" id="layoutStrokeWidthLabel">邊框</span>
+                      <div class="font-toggle-group" id="layoutStrokeWidth" role="group" aria-labelledby="layoutStrokeWidthLabel">
+                        <button type="button" class="font-chip" data-sw="2">細</button>
+                        <button type="button" class="font-chip" data-sw="4">中</button>
+                        <button type="button" class="font-chip" data-sw="8">粗</button>
+                      </div>
+                    </div>
+                    <div class="layout-tool-row">
+                      <button type="button" id="btnLayerUp" class="font-chip">上移一層</button>
+                      <button type="button" id="btnLayerDown" class="font-chip">下移一層</button>
+                      <button type="button" id="btnDeleteEl" class="font-chip">刪除</button>
+                    </div>
+                  </div>
+                  <button type="button" id="btnSendLayoutBottom" class="btn-action-send">送到客廳裝置</button>
+                </div>
               </div>
             </div>
 
@@ -270,6 +364,7 @@
                   <li>未碰裝置時，每 3 分鐘檢查一次。有新訊息才亮綠燈並響一聲，紙面要按讀取才更新。</li>
                   <li>每個家庭的訊息、常用與重要都在這台瀏覽器裡，沒有雲端，也沒有密碼。</li>
                   <li>紙面已顯示這一則、且沒有更新的訊息時，再按一次讀取才是已確定收到。</li>
+                  <li>排版設計與快速發送走同一套流程。紙面上方仍是發送時間，內容排在時間列下面。</li>
                   <li>目標售價仍希望在 NT$2,000 以內。這裡還沒有接到真正的電子紙。</li>
                 </ul>
               </div>
@@ -355,6 +450,6 @@
       </section>
     </main>
   </div>
-  <script src="app.js?v=5.0"></script>
+  <script src="app.js?v=6.0"></script>
 </body>
 </html>

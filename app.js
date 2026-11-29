@@ -49,6 +49,18 @@ const ICONS = [
   { id: "heart", label: "關心", token: "〔關心〕" }
 ];
 
+const BOARD_W = 600;
+const BOARD_H = 376;
+const TIME_BAR = 72;
+const LAYOUT_HISTORY = 40;
+const LAYOUT_SIZES = [20, 28, 36, 40, 48, 64, 80];
+const INK_LIST = [
+  { color: PAPER.black, label: "墨黑" },
+  { color: PAPER.red, label: "緋紅" },
+  { color: PAPER.yellow, label: "黃色" },
+  { color: PAPER.white, label: "紙白" }
+];
+
 const LEGACY_PREFIX = ["fa", "mily_ecare_"].join("");
 
 function defaultDevice() {
@@ -75,6 +87,14 @@ let draft = {
   fontSize: 26,
   fontWeight: 400
 };
+let cardMode = "quick";
+let layoutElements = [];
+let layoutPast = [];
+let layoutFuture = [];
+let layoutSelectedId = null;
+let layoutPointer = null;
+let layoutTextBefore = null;
+let layoutRendering = false;
 let sentFilter = "all";
 let pollRemaining = POLL_INTERVAL_SECONDS;
 let melodyCount = 0;
@@ -129,6 +149,7 @@ function storageKeys() {
 function accountMessagesKey(accountId) { return `ecare_${accountId}_messages_v1`; }
 function accountSchedulesKey(accountId) { return `ecare_${accountId}_schedules_v1`; }
 function accountDeviceKey(accountId) { return `ecare_${accountId}_device_v1`; }
+function accountLayoutDraftKey(accountId) { return `ecare_${accountId}_layout_draft_v1`; }
 
 function sanitizeDevice(raw) {
   const source = { ...defaultDevice(), ...(raw || {}) };
@@ -299,10 +320,13 @@ function latestIncoming() {
 function makeMessage(fields) {
   const font = fontById(fields.fontId);
   const weight = font.weights.includes(Number(fields.fontWeight)) ? Number(fields.fontWeight) : font.weights[0];
+  const kind = fields.kind === "layout" ? "layout" : "quick";
+  const layout = kind === "layout" ? exportLayout(fields.layout) : null;
   return {
     id: newId(),
+    kind,
     title: withoutEmoji(fields.title || "").trim(),
-    body: withoutEmoji(fields.body || "").trim(),
+    body: kind === "layout" ? layoutSummary(layout) : withoutEmoji(fields.body || "").trim(),
     author: withoutEmoji(fields.author || "").trim(),
     color: fields.color || PAPER.black,
     fontId: font.id,
@@ -313,7 +337,8 @@ function makeMessage(fields) {
     displayedAt: null,
     confirmedAt: null,
     origin: fields.origin === "schedule" ? "schedule" : "quick",
-    folder: null
+    folder: null,
+    layout
   };
 }
 
@@ -521,6 +546,11 @@ function paintPaper(message) {
     if (screen) screen.setAttribute("aria-label", "電子紙目前是空白的");
     return;
   }
+  if (message.kind === "layout" && message.layout) {
+    host.appendChild(buildLayoutSheet(message.layout, taipeiParts(new Date(message.sentAt)).stamp));
+    if (screen) screen.setAttribute("aria-label", "電子紙顯示發送時間與排版");
+    return;
+  }
   const look = inkStyle(message.color);
   const sheet = document.createElement("div");
   sheet.className = "epd-sheet";
@@ -695,7 +725,22 @@ function sendFields(fields) {
     notify("請先註冊或登入一個家庭。");
     return null;
   }
-  const message = makeMessage(fields);
+  if (fields.kind === "layout") {
+    const layout = exportLayout(fields.layout);
+    if (!layoutHasContent(layout)) {
+      notify("請先放上文字或四色圖示，再送到客廳。");
+      return null;
+    }
+    const message = makeMessage({ ...fields, kind: "layout", layout });
+    messages.push(message);
+    saveMessages();
+    renderSent();
+    updateBanner();
+    notify("已記在這台裝置。紙面要等按讀取才會更新。");
+    logSim("已送出一張排版卡，紙面未更新。");
+    return message;
+  }
+  const message = makeMessage({ ...fields, kind: "quick" });
   if (!message.body) {
     notify("請先寫下要印在紙上的話。");
     return null;
@@ -712,7 +757,11 @@ function sendFields(fields) {
 function resend(id) {
   const source = messages.find((item) => item.id === id);
   if (!source) return;
-  sendFields({ ...source, origin: "quick" });
+  if (source.kind === "layout" && source.layout) {
+    sendFields({ kind: "layout", title: source.title, layout: source.layout, origin: "quick" });
+    return;
+  }
+  sendFields({ ...source, kind: "quick", origin: "quick", layout: null });
 }
 
 function buildFlow(steps, currentId) {
@@ -842,7 +891,18 @@ function renderSent() {
       actionButton("重發", () => resend(item.id)),
       actionButton("刪除", () => removeMessage(item.id))
     );
-    card.append(messageFlow(item), heading, body, meta, actions);
+    if (item.kind === "layout" && item.layout) {
+      const tag = document.createElement("p");
+      tag.className = "layout-tag";
+      tag.textContent = "排版卡";
+      const preview = document.createElement("div");
+      preview.className = "sent-layout-preview";
+      preview.appendChild(buildLayoutSheet(item.layout, taipeiParts(new Date(item.sentAt)).stamp));
+      actions.appendChild(actionButton("載入排版", () => loadLayoutMessage(item.id)));
+      card.append(messageFlow(item), tag, heading, preview, body, meta, actions);
+    } else {
+      card.append(messageFlow(item), heading, body, meta, actions);
+    }
     list.appendChild(card);
   });
 }
@@ -968,6 +1028,11 @@ function loadPaperIntoDraft() {
     notify("紙上還沒有訊息。");
     return;
   }
+  if (current.kind === "layout" && current.layout) {
+    loadLayoutMessage(current.id);
+    return;
+  }
+  showCardMode("quick");
   document.getElementById("designTitle").value = current.title || "";
   document.getElementById("designBody").value = current.body || "";
   document.getElementById("designAuthor").value = current.author || "";
@@ -1221,6 +1286,7 @@ function resetComposer() {
   syncFontControls();
   syncInkControls();
   syncSizeControls();
+  clearLayoutMemory();
   drawPreview();
 }
 
@@ -1233,6 +1299,7 @@ function syncWifiForm() {
 
 function clearCurrentFamilyData() {
   if (!session) return;
+  localStorage.removeItem(accountLayoutDraftKey(session.accountId));
   messages = [];
   schedules = [];
   device = defaultDevice();
@@ -1307,6 +1374,7 @@ function resetSentFilter() {
 }
 
 function showTab(id) {
+  if (session && id !== "tab-designer") saveLayoutDraft();
   document.querySelectorAll(".nav-tab-item").forEach((button) => {
     const on = button.dataset.tab === id;
     button.classList.toggle("active", on);
@@ -1421,7 +1489,7 @@ function enterApp() {
   renderSchedule();
   updateBanner();
   restoreLed();
-  drawPreview();
+  showCardMode("quick");
   showTab("tab-designer");
 }
 
@@ -1430,6 +1498,7 @@ function beginSession(account, migrated) {
   saveSession();
   loadAccountData();
   resetComposer();
+  loadLayoutDraft();
   enterApp();
   if (migrated) notify("已把這個瀏覽器裡原先的本機訊息移到這個家庭。");
   else notify(`已進入「${account.name}」。`);
@@ -1484,6 +1553,7 @@ function loginByName(rawName) {
 }
 
 function logout() {
+  saveLayoutDraft();
   resetSentFilter();
   session = null;
   saveSession();
@@ -1521,6 +1591,945 @@ function initSplash() {
   setTimeout(finish, 2200);
 }
 
+function clampNum(value, min, max) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return min;
+  return Math.min(max, Math.max(min, n));
+}
+
+function sanitizeInk(value, fallback) {
+  const found = INK_LIST.find((item) => item.color.toUpperCase() === String(value || "").toUpperCase());
+  return found ? found.color : fallback;
+}
+
+function nearestSize(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return 36;
+  return LAYOUT_SIZES.reduce((best, size) => (Math.abs(size - n) < Math.abs(best - n) ? size : best), LAYOUT_SIZES[0]);
+}
+
+function minBox(type) {
+  if (type === "line") return { w: 24, h: 10 };
+  if (type === "text") return { w: 64, h: 36 };
+  if (type === "icon") return { w: 36, h: 36 };
+  return { w: 24, h: 24 };
+}
+
+function normalizeElement(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const types = ["text", "icon", "rect", "roundRect", "ellipse", "line"];
+  if (!types.includes(raw.type)) return null;
+  const min = minBox(raw.type);
+  let w = clampNum(raw.w, min.w, BOARD_W);
+  let h = clampNum(raw.h, min.h, BOARD_H);
+  let x = clampNum(raw.x, 0, BOARD_W - min.w);
+  let y = clampNum(raw.y, 0, BOARD_H - min.h);
+  if (x + w > BOARD_W) w = Math.max(min.w, BOARD_W - x);
+  if (y + h > BOARD_H) h = Math.max(min.h, BOARD_H - y);
+  if (x + w > BOARD_W) x = Math.max(0, BOARD_W - w);
+  if (y + h > BOARD_H) y = Math.max(0, BOARD_H - h);
+  const el = {
+    id: String(raw.id || newId()),
+    type: raw.type,
+    x,
+    y,
+    w,
+    h,
+    fill: raw.fill === "none" ? "none" : sanitizeInk(raw.fill, "none"),
+    stroke: raw.stroke === "none" ? "none" : sanitizeInk(raw.stroke, "none"),
+    strokeWidth: clampNum(raw.strokeWidth, 0, 12)
+  };
+  if (raw.role === "frame") el.role = "frame";
+  if (el.type === "text") {
+    const font = fontById(raw.fontId);
+    el.text = withoutEmoji(raw.text || "");
+    el.fontId = font.id;
+    el.fontWeight = font.weights.includes(Number(raw.fontWeight)) ? Number(raw.fontWeight) : font.weights[0];
+    el.fontSize = nearestSize(raw.fontSize);
+    el.color = sanitizeInk(raw.color, PAPER.black);
+    el.align = ["left", "center", "right"].includes(raw.align) ? raw.align : "left";
+  }
+  if (el.type === "icon") {
+    if (!ICONS.some((icon) => icon.id === raw.iconId)) return null;
+    el.iconId = raw.iconId;
+  }
+  if (el.type === "line" && el.stroke === "none") el.stroke = PAPER.black;
+  if (el.stroke === "none") el.strokeWidth = 0;
+  return el;
+}
+
+function normalizeElements(list) {
+  if (!Array.isArray(list)) return [];
+  return list.map(normalizeElement).filter(Boolean);
+}
+
+function snapshotElements() {
+  return JSON.parse(JSON.stringify(layoutElements));
+}
+
+function exportLayout(layout) {
+  return {
+    width: 600,
+    height: 448,
+    timeBar: TIME_BAR,
+    elements: normalizeElements(layout && layout.elements)
+  };
+}
+
+function layoutHasContent(layout) {
+  return (layout.elements || []).some((el) => {
+    if (el.type === "icon") return true;
+    if (el.type === "text" && String(el.text || "").trim()) return true;
+    return false;
+  });
+}
+
+function layoutSummary(layout) {
+  const parts = [];
+  (layout.elements || []).forEach((el) => {
+    if (el.type === "text" && String(el.text || "").trim()) parts.push(String(el.text).trim());
+    if (el.type === "icon") {
+      const icon = ICONS.find((item) => item.id === el.iconId);
+      if (icon) parts.push(icon.token);
+    }
+  });
+  return withoutEmoji(parts.join("\n")).trim();
+}
+
+function layoutDraftKey() {
+  return session ? accountLayoutDraftKey(session.accountId) : "";
+}
+
+function saveLayoutDraft() {
+  if (!session) return;
+  localStorage.setItem(layoutDraftKey(), JSON.stringify({
+    title: withoutEmoji(document.getElementById("layoutTitle")?.value || ""),
+    elements: layoutElements
+  }));
+}
+
+function loadLayoutDraft() {
+  layoutPast = [];
+  layoutFuture = [];
+  layoutSelectedId = null;
+  layoutTextBefore = null;
+  layoutElements = [];
+  const title = document.getElementById("layoutTitle");
+  const raw = session ? parseJson(localStorage.getItem(layoutDraftKey()), null) : null;
+  if (raw && Array.isArray(raw.elements)) {
+    layoutElements = normalizeElements(raw.elements);
+    if (title) title.value = withoutEmoji(raw.title || "");
+  } else if (title) title.value = "";
+  renderLayout();
+}
+
+function clearLayoutMemory() {
+  layoutElements = [];
+  layoutPast = [];
+  layoutFuture = [];
+  layoutSelectedId = null;
+  layoutTextBefore = null;
+  const title = document.getElementById("layoutTitle");
+  if (title) title.value = "";
+  renderLayout();
+}
+
+function pushPast(before) {
+  layoutPast.push(JSON.parse(JSON.stringify(before)));
+  if (layoutPast.length > LAYOUT_HISTORY) layoutPast.shift();
+  layoutFuture = [];
+  updateHistoryButtons();
+}
+
+function updateHistoryButtons() {
+  const undo = document.getElementById("btnLayoutUndo");
+  const redo = document.getElementById("btnLayoutRedo");
+  if (undo) undo.disabled = layoutPast.length === 0;
+  if (redo) redo.disabled = layoutFuture.length === 0;
+}
+
+function undoLayout() {
+  if (!layoutPast.length) return;
+  layoutFuture.push(snapshotElements());
+  layoutElements = layoutPast.pop();
+  if (!layoutElements.some((item) => item.id === layoutSelectedId)) layoutSelectedId = null;
+  renderLayout();
+  saveLayoutDraft();
+}
+
+function redoLayout() {
+  if (!layoutFuture.length) return;
+  layoutPast.push(snapshotElements());
+  layoutElements = layoutFuture.pop();
+  if (!layoutElements.some((item) => item.id === layoutSelectedId)) layoutSelectedId = null;
+  renderLayout();
+  saveLayoutDraft();
+}
+
+function selectedElement() {
+  return layoutElements.find((item) => item.id === layoutSelectedId) || null;
+}
+
+function addElement(raw) {
+  const before = snapshotElements();
+  const el = normalizeElement({ ...raw, id: newId() });
+  if (!el) return null;
+  layoutElements.push(el);
+  layoutSelectedId = el.id;
+  pushPast(before);
+  renderLayout();
+  saveLayoutDraft();
+  return el;
+}
+
+function nextOrigin(w, h) {
+  const n = layoutElements.length;
+  const col = n % 3;
+  const row = Math.floor(n / 3) % 3;
+  return {
+    x: Math.min(16 + col * 190, Math.max(0, BOARD_W - w)),
+    y: Math.min(16 + row * 120, Math.max(0, BOARD_H - h))
+  };
+}
+
+function addTextBox(partial = {}) {
+  const w = partial.w || 170;
+  const h = partial.h || 96;
+  const pos = partial.x == null ? nextOrigin(w, h) : { x: partial.x, y: partial.y };
+  return addElement({
+    type: "text",
+    text: "",
+    fontId: "noto-sans",
+    fontSize: 36,
+    fontWeight: 700,
+    color: PAPER.black,
+    align: "left",
+    fill: "none",
+    stroke: PAPER.black,
+    strokeWidth: 2,
+    ...partial,
+    x: pos.x,
+    y: pos.y,
+    w,
+    h
+  });
+}
+
+function addIcon(iconId) {
+  const size = 120;
+  const pos = nextOrigin(size, size);
+  addElement({
+    type: "icon",
+    iconId,
+    x: pos.x,
+    y: pos.y,
+    w: size,
+    h: size,
+    fill: "none",
+    stroke: "none",
+    strokeWidth: 0
+  });
+}
+
+function addShape(type) {
+  const wide = type === "line" ? 220 : 150;
+  const high = type === "line" ? 18 : 110;
+  const pos = nextOrigin(wide, high);
+  const raw = {
+    type,
+    x: pos.x,
+    y: pos.y,
+    w: wide,
+    h: high,
+    fill: "none",
+    stroke: PAPER.black,
+    strokeWidth: 4
+  };
+  if (type === "rect") {
+    raw.fill = PAPER.yellow;
+    raw.stroke = "none";
+    raw.strokeWidth = 0;
+  }
+  if (type === "ellipse") {
+    raw.fill = PAPER.red;
+    raw.stroke = "none";
+    raw.strokeWidth = 0;
+  }
+  addElement(raw);
+}
+
+function blankSpec(type, partial) {
+  if (type === "text") {
+    return {
+      type,
+      text: "",
+      fontId: "noto-sans",
+      fontWeight: 700,
+      fontSize: 36,
+      color: PAPER.black,
+      align: "left",
+      fill: "none",
+      stroke: PAPER.black,
+      strokeWidth: 2,
+      ...partial
+    };
+  }
+  return {
+    type,
+    fill: "none",
+    stroke: PAPER.black,
+    strokeWidth: 4,
+    ...partial
+  };
+}
+
+const LAYOUT_TEMPLATES = {
+  center() {
+    return [blankSpec("text", { x: 40, y: 70, w: 520, h: 200, fontSize: 64, align: "center" })];
+  },
+  split() {
+    return [
+      blankSpec("text", { x: 16, y: 20, w: 320, h: 300, fontSize: 36, align: "left" }),
+      blankSpec("roundRect", { x: 356, y: 60, w: 220, h: 230, fill: "none", stroke: PAPER.black, strokeWidth: 4 })
+    ];
+  },
+  remind() {
+    return [
+      blankSpec("rect", { x: 0, y: 0, w: 600, h: 70, fill: PAPER.yellow, stroke: "none", strokeWidth: 0 }),
+      blankSpec("text", { x: 16, y: 8, w: 568, h: 54, fontSize: 28, align: "center" }),
+      blankSpec("text", { x: 36, y: 96, w: 528, h: 220, fontSize: 48, align: "center" })
+    ];
+  },
+  border() {
+    return [
+      blankSpec("rect", { x: 12, y: 12, w: 576, h: 352, fill: "none", stroke: PAPER.red, strokeWidth: 6 }),
+      blankSpec("text", { x: 48, y: 88, w: 504, h: 190, fontSize: 64, align: "center" })
+    ];
+  },
+  stack() {
+    return [
+      blankSpec("text", { x: 24, y: 16, w: 552, h: 130, fontSize: 40, align: "left" }),
+      blankSpec("line", { x: 36, y: 162, w: 528, h: 14, stroke: PAPER.black, strokeWidth: 4 }),
+      blankSpec("text", { x: 24, y: 190, w: 552, h: 150, fontSize: 28, align: "left", fontWeight: 400 })
+    ];
+  }
+};
+
+function applyTemplate(name) {
+  const factory = LAYOUT_TEMPLATES[name];
+  if (!factory) return;
+  const before = snapshotElements();
+  layoutElements = factory().map((item) => normalizeElement({ ...item, id: newId() })).filter(Boolean);
+  layoutSelectedId = null;
+  pushPast(before);
+  renderLayout();
+  saveLayoutDraft();
+  notify("已套用空白模板。可以用復原回到套用之前。");
+}
+
+function toggleFrame() {
+  const before = snapshotElements();
+  const index = layoutElements.findIndex((item) => item.role === "frame");
+  if (index >= 0) {
+    layoutElements.splice(index, 1);
+    if (!layoutElements.some((item) => item.id === layoutSelectedId)) layoutSelectedId = null;
+  } else {
+    const frame = normalizeElement({
+      id: newId(),
+      type: "rect",
+      role: "frame",
+      x: 8,
+      y: 8,
+      w: BOARD_W - 16,
+      h: BOARD_H - 16,
+      fill: "none",
+      stroke: PAPER.black,
+      strokeWidth: 4
+    });
+    if (!frame) return;
+    layoutElements.unshift(frame);
+    layoutSelectedId = frame.id;
+  }
+  pushPast(before);
+  renderLayout();
+  saveLayoutDraft();
+}
+
+function moveLayer(dir) {
+  const index = layoutElements.findIndex((item) => item.id === layoutSelectedId);
+  const next = index + dir;
+  if (index < 0 || next < 0 || next >= layoutElements.length) return;
+  const before = snapshotElements();
+  const [item] = layoutElements.splice(index, 1);
+  layoutElements.splice(next, 0, item);
+  pushPast(before);
+  renderLayout();
+  saveLayoutDraft();
+}
+
+function deleteSelected() {
+  const index = layoutElements.findIndex((item) => item.id === layoutSelectedId);
+  if (index < 0) return;
+  const before = snapshotElements();
+  layoutElements.splice(index, 1);
+  layoutSelectedId = null;
+  pushPast(before);
+  renderLayout();
+  saveLayoutDraft();
+}
+
+function updateSelected(patch) {
+  const index = layoutElements.findIndex((item) => item.id === layoutSelectedId);
+  if (index < 0) return;
+  const before = snapshotElements();
+  const next = normalizeElement({ ...layoutElements[index], ...patch, id: layoutElements[index].id });
+  if (!next || JSON.stringify(next) === JSON.stringify(layoutElements[index])) return;
+  layoutElements[index] = next;
+  pushPast(before);
+  renderLayout();
+  saveLayoutDraft();
+}
+
+function setStrokeWidth(width) {
+  const el = selectedElement();
+  if (!el || el.type === "icon") return;
+  const patch = { strokeWidth: width };
+  if (el.stroke === "none") patch.stroke = PAPER.black;
+  updateSelected(patch);
+}
+
+function applyBox(node, el) {
+  node.style.left = `${(el.x / BOARD_W) * 100}%`;
+  node.style.top = `${(el.y / BOARD_H) * 100}%`;
+  node.style.width = `${(el.w / BOARD_W) * 100}%`;
+  node.style.height = `${(el.h / BOARD_H) * 100}%`;
+}
+
+function shapeSvg(el) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", `0 0 ${el.w} ${el.h}`);
+  svg.setAttribute("preserveAspectRatio", "none");
+  const sw = el.stroke === "none" ? 0 : el.strokeWidth;
+  const fill = el.fill === "none" ? "none" : el.fill;
+  const stroke = el.stroke === "none" ? "none" : el.stroke;
+  let node;
+  if (el.type === "line") {
+    node = document.createElementNS("http://www.w3.org/2000/svg", "line");
+    const vertical = el.h > el.w;
+    if (vertical) {
+      node.setAttribute("x1", String(el.w / 2));
+      node.setAttribute("x2", String(el.w / 2));
+      node.setAttribute("y1", "0");
+      node.setAttribute("y2", String(el.h));
+    } else {
+      node.setAttribute("y1", String(el.h / 2));
+      node.setAttribute("y2", String(el.h / 2));
+      node.setAttribute("x1", "0");
+      node.setAttribute("x2", String(el.w));
+    }
+    node.setAttribute("stroke", stroke);
+    node.setAttribute("stroke-width", String(Math.max(sw, 2)));
+    node.setAttribute("fill", "none");
+  } else if (el.type === "ellipse") {
+    node = document.createElementNS("http://www.w3.org/2000/svg", "ellipse");
+    node.setAttribute("cx", String(el.w / 2));
+    node.setAttribute("cy", String(el.h / 2));
+    node.setAttribute("rx", String(Math.max(1, (el.w - sw) / 2)));
+    node.setAttribute("ry", String(Math.max(1, (el.h - sw) / 2)));
+    node.setAttribute("fill", fill);
+    node.setAttribute("stroke", stroke);
+    node.setAttribute("stroke-width", String(sw));
+  } else {
+    node = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+    const inset = sw / 2;
+    node.setAttribute("x", String(inset));
+    node.setAttribute("y", String(inset));
+    node.setAttribute("width", String(Math.max(1, el.w - sw)));
+    node.setAttribute("height", String(Math.max(1, el.h - sw)));
+    if (el.type === "roundRect") node.setAttribute("rx", String(Math.min(el.w, el.h) * 0.18));
+    node.setAttribute("fill", fill);
+    node.setAttribute("stroke", stroke);
+    node.setAttribute("stroke-width", String(sw));
+  }
+  svg.appendChild(node);
+  return svg;
+}
+
+function renderLayoutElement(el, interactive) {
+  const node = document.createElement("div");
+  node.className = "layout-el";
+  node.dataset.id = el.id;
+  node.dataset.type = el.type;
+  if (interactive && el.id === layoutSelectedId) node.classList.add("is-selected");
+  applyBox(node, el);
+  if (el.type === "text") {
+    node.style.background = el.fill === "none" ? "transparent" : el.fill;
+    if (el.stroke !== "none" && el.strokeWidth > 0) {
+      node.style.boxShadow = `inset 0 0 0 calc(${el.strokeWidth} * 100cqi / 600) ${el.stroke}`;
+    }
+    const text = document.createElement(interactive ? "textarea" : "div");
+    text.className = "layout-text";
+    text.style.color = el.color;
+    text.style.fontFamily = fontById(el.fontId).css;
+    text.style.fontWeight = String(el.fontWeight);
+    text.style.fontSize = `calc(${el.fontSize} * 100cqi / 600)`;
+    text.style.textAlign = el.align;
+    if (interactive) {
+      text.value = el.text;
+      text.readOnly = true;
+      text.setAttribute("aria-label", "文字框");
+      text.spellcheck = false;
+    } else {
+      text.textContent = el.text;
+    }
+    node.appendChild(text);
+  } else if (el.type === "icon") {
+    const icon = ICONS.find((item) => item.id === el.iconId);
+    const img = document.createElement("img");
+    img.className = "layout-icon";
+    img.alt = icon ? icon.label : "";
+    img.src = `assets/icons/bwry/${el.iconId}.svg`;
+    img.draggable = false;
+    node.appendChild(img);
+  } else {
+    node.appendChild(shapeSvg(el));
+  }
+  if (interactive && el.id === layoutSelectedId) {
+    const handle = document.createElement("button");
+    handle.type = "button";
+    handle.className = "layout-resize";
+    handle.setAttribute("aria-label", "縮放");
+    node.appendChild(handle);
+  }
+  return node;
+}
+
+function buildLayoutSheet(layout, timeText) {
+  const sheet = document.createElement("div");
+  sheet.className = "epd-sheet is-layout";
+  const time = document.createElement("div");
+  time.className = "epd-time";
+  time.textContent = timeText;
+  const board = document.createElement("div");
+  board.className = "epd-layout";
+  normalizeElements(layout && layout.elements).forEach((el) => {
+    board.appendChild(renderLayoutElement(el, false));
+  });
+  sheet.append(time, board);
+  return sheet;
+}
+
+function renderLayout() {
+  const board = document.getElementById("layoutBoard");
+  if (!board) return;
+  const active = document.activeElement;
+  const focusId = active && board.contains(active) ? active.closest(".layout-el")?.dataset.id : null;
+  const caret = active && active.classList?.contains("layout-text") ? active.selectionStart : null;
+  layoutRendering = true;
+  layoutTextBefore = null;
+  board.replaceChildren();
+  layoutElements.forEach((el) => board.appendChild(renderLayoutElement(el, true)));
+  layoutRendering = false;
+  if (focusId && focusId === layoutSelectedId) {
+    const field = board.querySelector(`.layout-el[data-id="${focusId}"] .layout-text`);
+    if (field) {
+      field.readOnly = false;
+      field.focus();
+      if (typeof caret === "number") {
+        field.selectionStart = caret;
+        field.selectionEnd = caret;
+      }
+    }
+  }
+  updateInspector();
+  updateHistoryButtons();
+}
+
+function syncSelectionChrome() {
+  const board = document.getElementById("layoutBoard");
+  if (!board) return;
+  board.querySelectorAll(".layout-el").forEach((node) => {
+    const on = node.dataset.id === layoutSelectedId;
+    node.classList.toggle("is-selected", on);
+    let handle = node.querySelector(".layout-resize");
+    if (on && !handle) {
+      handle = document.createElement("button");
+      handle.type = "button";
+      handle.className = "layout-resize";
+      handle.setAttribute("aria-label", "縮放");
+      node.appendChild(handle);
+    } else if (!on && handle) {
+      handle.remove();
+      const field = node.querySelector(".layout-text");
+      if (field) field.readOnly = true;
+    }
+  });
+  updateInspector();
+}
+
+function markInk(selector, value) {
+  document.querySelectorAll(`${selector} button`).forEach((button) => {
+    button.classList.toggle("active", (button.dataset.ink || "") === String(value || ""));
+  });
+}
+
+function updateInspector() {
+  const box = document.getElementById("layoutInspector");
+  const el = selectedElement();
+  if (!box) return;
+  if (!el) {
+    box.hidden = true;
+    return;
+  }
+  box.hidden = false;
+  const names = {
+    text: "文字框",
+    icon: "四色貼圖",
+    rect: "矩形",
+    roundRect: "圓角矩形",
+    ellipse: "圓／橢圓",
+    line: "直線"
+  };
+  const label = document.getElementById("layoutSelectionLabel");
+  if (label) label.textContent = names[el.type] || "已選取";
+  const textTools = document.getElementById("layoutTextTools");
+  const shapeTools = document.getElementById("layoutShapeTools");
+  if (textTools) textTools.hidden = el.type !== "text";
+  if (shapeTools) shapeTools.hidden = el.type === "icon";
+  if (el.type === "text") {
+    const select = document.getElementById("layoutFont");
+    if (select && select.value !== el.fontId) select.value = el.fontId;
+    const font = fontById(el.fontId);
+    const note = document.getElementById("layoutFontNote");
+    if (note) note.textContent = font.note || "";
+    const weightHost = document.getElementById("layoutWeight");
+    const weightLabel = document.getElementById("layoutWeightLabel");
+    if (weightHost) {
+      weightHost.replaceChildren();
+      const single = font.weights.length < 2;
+      weightHost.hidden = single;
+      if (weightLabel) weightLabel.hidden = single;
+      font.weights.forEach((weight) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "font-chip";
+        button.dataset.weight = String(weight);
+        button.textContent = font.weightLabels[weight];
+        button.classList.toggle("active", Number(el.fontWeight) === weight);
+        weightHost.appendChild(button);
+      });
+    }
+    document.querySelectorAll("#layoutSize .font-chip").forEach((button) => {
+      button.classList.toggle("active", Number(button.dataset.size) === Number(el.fontSize));
+    });
+    document.querySelectorAll("#layoutAlign .font-chip").forEach((button) => {
+      button.classList.toggle("active", button.dataset.align === el.align);
+    });
+    markInk("#layoutTextColor", el.color);
+  }
+  if (el.type !== "icon") {
+    markInk("#layoutFill", el.fill);
+    markInk("#layoutStroke", el.stroke);
+    document.querySelectorAll("#layoutStrokeWidth .font-chip").forEach((button) => {
+      button.classList.toggle("active", Number(button.dataset.sw) === Number(el.strokeWidth));
+    });
+  }
+}
+
+function boardScale() {
+  const board = document.getElementById("layoutBoard");
+  if (!board) return null;
+  const rect = board.getBoundingClientRect();
+  if (rect.width < 2 || rect.height < 2) return null;
+  return { sx: BOARD_W / rect.width, sy: BOARD_H / rect.height };
+}
+
+function onLayoutPointerDown(event) {
+  if (event.button != null && event.button !== 0) return;
+  const board = document.getElementById("layoutBoard");
+  if (!board) return;
+  const handle = event.target.closest?.(".layout-resize");
+  const node = event.target.closest?.(".layout-el");
+  if (!node || !board.contains(node)) {
+    if (layoutSelectedId) {
+      layoutSelectedId = null;
+      syncSelectionChrome();
+    }
+    return;
+  }
+  const el = layoutElements.find((item) => item.id === node.dataset.id);
+  if (!el) return;
+  const field = node.querySelector(".layout-text");
+  if (!handle && field && document.activeElement === field) return;
+  event.preventDefault();
+  const wasSelected = layoutSelectedId === el.id;
+  layoutSelectedId = el.id;
+  syncSelectionChrome();
+  const scale = boardScale();
+  if (!scale) return;
+  layoutPointer = {
+    id: el.id,
+    mode: handle ? "resize" : "move",
+    pointerId: event.pointerId,
+    startX: event.clientX,
+    startY: event.clientY,
+    orig: { x: el.x, y: el.y, w: el.w, h: el.h },
+    scale,
+    moved: false,
+    wasSelected
+  };
+  board.setPointerCapture?.(event.pointerId);
+}
+
+function onLayoutPointerMove(event) {
+  if (!layoutPointer || event.pointerId !== layoutPointer.pointerId) return;
+  const el = layoutElements.find((item) => item.id === layoutPointer.id);
+  const node = document.querySelector(`#layoutBoard .layout-el[data-id="${layoutPointer.id}"]`);
+  if (!el || !node) return;
+  const dx = (event.clientX - layoutPointer.startX) * layoutPointer.scale.sx;
+  const dy = (event.clientY - layoutPointer.startY) * layoutPointer.scale.sy;
+  if (!layoutPointer.moved && Math.abs(event.clientX - layoutPointer.startX) + Math.abs(event.clientY - layoutPointer.startY) < 3) return;
+  if (!layoutPointer.moved) layoutPointer.before = snapshotElements();
+  layoutPointer.moved = true;
+  event.preventDefault();
+  if (layoutPointer.mode === "resize") {
+    const min = minBox(el.type);
+    el.w = clampNum(layoutPointer.orig.w + dx, min.w, BOARD_W - layoutPointer.orig.x);
+    el.h = clampNum(layoutPointer.orig.h + dy, min.h, BOARD_H - layoutPointer.orig.y);
+  } else {
+    el.w = layoutPointer.orig.w;
+    el.h = layoutPointer.orig.h;
+    el.x = clampNum(layoutPointer.orig.x + dx, 0, BOARD_W - el.w);
+    el.y = clampNum(layoutPointer.orig.y + dy, 0, BOARD_H - el.h);
+  }
+  applyBox(node, el);
+  if (el.type !== "text" && el.type !== "icon") {
+    const svg = node.querySelector("svg");
+    const next = shapeSvg(el);
+    if (svg) svg.replaceWith(next);
+    else node.prepend(next);
+  }
+}
+
+function onLayoutPointerUp(event) {
+  if (!layoutPointer || event.pointerId !== layoutPointer.pointerId) return;
+  const pointer = layoutPointer;
+  layoutPointer = null;
+  const el = layoutElements.find((item) => item.id === pointer.id);
+  const node = document.querySelector(`#layoutBoard .layout-el[data-id="${pointer.id}"]`);
+  if (pointer.moved && pointer.before) {
+    pushPast(pointer.before);
+    saveLayoutDraft();
+    return;
+  }
+  if (pointer.mode === "move" && pointer.wasSelected && el && el.type === "text" && node) {
+    const field = node.querySelector(".layout-text");
+    if (field) {
+      field.readOnly = false;
+      field.focus();
+    }
+  }
+}
+
+function onLayoutFocusIn(event) {
+  if (layoutRendering) return;
+  const field = event.target.closest?.(".layout-text");
+  const board = document.getElementById("layoutBoard");
+  if (!field || !board || !board.contains(field)) return;
+  layoutTextBefore = snapshotElements();
+}
+
+function onLayoutInput(event) {
+  const field = event.target.closest?.(".layout-text");
+  if (!field) return;
+  const el = layoutElements.find((item) => item.id === field.closest(".layout-el")?.dataset.id);
+  if (!el || el.type !== "text") return;
+  const cleaned = withoutEmoji(field.value);
+  if (field.value !== cleaned) {
+    const caret = field.selectionStart;
+    field.value = cleaned;
+    if (typeof caret === "number") {
+      field.selectionStart = caret;
+      field.selectionEnd = caret;
+    }
+  }
+  el.text = cleaned;
+}
+
+function onLayoutFocusOut(event) {
+  if (layoutRendering) return;
+  const field = event.target.closest?.(".layout-text");
+  if (!field) return;
+  if (layoutTextBefore && JSON.stringify(layoutElements) !== JSON.stringify(layoutTextBefore)) {
+    pushPast(layoutTextBefore);
+    saveLayoutDraft();
+  }
+  layoutTextBefore = null;
+  field.readOnly = true;
+}
+
+function onLayoutStudioClick(event) {
+  const template = event.target.closest?.("[data-template]");
+  if (template && template.closest("#layoutTemplates")) {
+    applyTemplate(template.dataset.template);
+    return;
+  }
+  const size = event.target.closest?.("#layoutSize [data-size]");
+  if (size) {
+    updateSelected({ fontSize: Number(size.dataset.size) });
+    return;
+  }
+  const align = event.target.closest?.("#layoutAlign [data-align]");
+  if (align) {
+    updateSelected({ align: align.dataset.align });
+    return;
+  }
+  const weight = event.target.closest?.("#layoutWeight [data-weight]");
+  if (weight) {
+    updateSelected({ fontWeight: Number(weight.dataset.weight) });
+    return;
+  }
+  const ink = event.target.closest?.("[data-ink-kind]");
+  if (ink) {
+    const kind = ink.dataset.inkKind;
+    const value = ink.dataset.ink;
+    if (kind === "text") updateSelected({ color: value });
+    if (kind === "fill") updateSelected({ fill: value });
+    if (kind === "stroke") {
+      const current = selectedElement();
+      updateSelected({
+        stroke: value,
+        strokeWidth: value === "none" ? 0 : (current && current.strokeWidth ? current.strokeWidth : 4)
+      });
+    }
+    return;
+  }
+  const sw = event.target.closest?.("#layoutStrokeWidth [data-sw]");
+  if (sw) setStrokeWidth(Number(sw.dataset.sw));
+}
+
+function showCardMode(mode) {
+  cardMode = mode === "layout" ? "layout" : "quick";
+  const quick = document.getElementById("quickStudio");
+  const layout = document.getElementById("layoutStudio");
+  if (quick) quick.hidden = cardMode !== "quick";
+  if (layout) layout.hidden = cardMode !== "layout";
+  const quickBtn = document.getElementById("btnModeQuick");
+  const layoutBtn = document.getElementById("btnModeLayout");
+  if (quickBtn) {
+    quickBtn.classList.toggle("active", cardMode === "quick");
+    quickBtn.setAttribute("aria-selected", cardMode === "quick" ? "true" : "false");
+  }
+  if (layoutBtn) {
+    layoutBtn.classList.toggle("active", cardMode === "layout");
+    layoutBtn.setAttribute("aria-selected", cardMode === "layout" ? "true" : "false");
+  }
+  if (cardMode === "quick") drawPreview();
+  else renderLayout();
+}
+
+function sendLayout() {
+  const title = document.getElementById("layoutTitle")?.value || "";
+  sendFields({
+    kind: "layout",
+    title,
+    layout: { elements: layoutElements },
+    origin: "quick"
+  });
+}
+
+function loadLayoutMessage(id) {
+  const source = messages.find((item) => item.id === id);
+  if (!source || source.kind !== "layout" || !source.layout) {
+    notify("這一則不是排版卡。");
+    return;
+  }
+  const before = snapshotElements();
+  layoutElements = normalizeElements(source.layout.elements);
+  layoutSelectedId = null;
+  const title = document.getElementById("layoutTitle");
+  if (title) title.value = source.title || "";
+  pushPast(before);
+  showTab("tab-designer");
+  showCardMode("layout");
+  saveLayoutDraft();
+  notify("已把這張排版卡載回編輯區。可以改完再送出。");
+}
+
+function inkButtons(host, kind) {
+  if (!host) return;
+  host.replaceChildren();
+  if (kind !== "text") {
+    const none = document.createElement("button");
+    none.type = "button";
+    none.className = "font-chip";
+    none.dataset.inkKind = kind;
+    none.dataset.ink = "none";
+    none.textContent = kind === "fill" ? "無填色" : "無描邊";
+    host.appendChild(none);
+  }
+  INK_LIST.forEach((ink) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "ink-choice";
+    button.dataset.inkKind = kind;
+    button.dataset.ink = ink.color;
+    button.dataset.color = ink.color;
+    button.textContent = ink.label;
+    host.appendChild(button);
+  });
+}
+
+function buildLayoutSizes() {
+  const host = document.getElementById("layoutSize");
+  if (!host) return;
+  host.replaceChildren();
+  LAYOUT_SIZES.forEach((size) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "font-chip";
+    button.dataset.size = String(size);
+    button.textContent = String(size);
+    host.appendChild(button);
+  });
+}
+
+function buildLayoutIconPicker() {
+  const host = document.getElementById("layoutIconPicker");
+  if (!host) return;
+  host.replaceChildren();
+  ICONS.forEach((icon) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "icon-btn";
+    button.setAttribute("aria-label", `放置${icon.label}`);
+    const img = document.createElement("img");
+    img.src = `assets/icons/bwry/${icon.id}.svg`;
+    img.alt = "";
+    button.appendChild(img);
+    button.addEventListener("click", () => addIcon(icon.id));
+    host.appendChild(button);
+  });
+}
+
+function initLayoutEditor() {
+  fillFontSelect(document.getElementById("layoutFont"), "noto-sans");
+  buildLayoutSizes();
+  inkButtons(document.getElementById("layoutTextColor"), "text");
+  inkButtons(document.getElementById("layoutFill"), "fill");
+  inkButtons(document.getElementById("layoutStroke"), "stroke");
+  buildLayoutIconPicker();
+  const board = document.getElementById("layoutBoard");
+  board?.addEventListener("pointerdown", onLayoutPointerDown);
+  board?.addEventListener("focusin", onLayoutFocusIn);
+  board?.addEventListener("focusout", onLayoutFocusOut);
+  board?.addEventListener("input", onLayoutInput);
+  document.addEventListener("pointermove", onLayoutPointerMove, { passive: false });
+  document.addEventListener("pointerup", onLayoutPointerUp);
+  document.addEventListener("pointercancel", onLayoutPointerUp);
+  document.getElementById("layoutStudio")?.addEventListener("click", onLayoutStudioClick);
+}
+
 function bindEvents() {
   document.querySelectorAll(".nav-tab-item").forEach((button) => {
     button.addEventListener("click", () => showTab(button.dataset.tab));
@@ -1528,6 +2537,23 @@ function bindEvents() {
   document.getElementById("btnSendDesign")?.addEventListener("click", sendDraft);
   document.getElementById("btnSendBottom")?.addEventListener("click", sendDraft);
   document.getElementById("btnLoadPaper")?.addEventListener("click", loadPaperIntoDraft);
+  document.getElementById("btnModeQuick")?.addEventListener("click", () => showCardMode("quick"));
+  document.getElementById("btnModeLayout")?.addEventListener("click", () => showCardMode("layout"));
+  document.getElementById("btnSendLayout")?.addEventListener("click", sendLayout);
+  document.getElementById("btnSendLayoutBottom")?.addEventListener("click", sendLayout);
+  document.getElementById("btnLayoutUndo")?.addEventListener("click", undoLayout);
+  document.getElementById("btnLayoutRedo")?.addEventListener("click", redoLayout);
+  document.getElementById("btnAddText")?.addEventListener("click", () => addTextBox());
+  document.getElementById("btnAddRect")?.addEventListener("click", () => addShape("rect"));
+  document.getElementById("btnAddRound")?.addEventListener("click", () => addShape("roundRect"));
+  document.getElementById("btnAddEllipse")?.addEventListener("click", () => addShape("ellipse"));
+  document.getElementById("btnAddLine")?.addEventListener("click", () => addShape("line"));
+  document.getElementById("btnToggleFrame")?.addEventListener("click", toggleFrame);
+  document.getElementById("btnLayerUp")?.addEventListener("click", () => moveLayer(1));
+  document.getElementById("btnLayerDown")?.addEventListener("click", () => moveLayer(-1));
+  document.getElementById("btnDeleteEl")?.addEventListener("click", deleteSelected);
+  document.getElementById("layoutFont")?.addEventListener("change", (event) => updateSelected({ fontId: event.target.value }));
+  document.getElementById("layoutTitle")?.addEventListener("input", saveLayoutDraft);
   document.getElementById("btnDeviceRead")?.addEventListener("click", pressRead);
   ["designTitle", "designBody", "designAuthor"].forEach((id) => {
     document.getElementById(id)?.addEventListener("input", drawPreview);
@@ -1655,6 +2681,7 @@ function boot() {
   fillFontSelect(document.getElementById("scheduleFont"), "noto-sans");
   fillWeightSelect(document.getElementById("scheduleWeight"), "noto-sans");
   buildIconPicker();
+  initLayoutEditor();
   syncFontControls();
   syncInkControls();
   syncSizeControls();
@@ -1662,8 +2689,10 @@ function boot() {
   bindEvents();
   renderPoll();
   updateClock();
-  if (session) enterApp();
-  else showAuth();
+  if (session) {
+    loadLayoutDraft();
+    enterApp();
+  } else showAuth();
   document.fonts?.ready?.then(drawPreview);
   setInterval(() => {
     pollRemaining -= 1;
@@ -1686,6 +2715,14 @@ window.ecare = {
   pressRead,
   checkSchedules,
   clearCurrentFamilyData,
+  layoutSnapshot() {
+    return {
+      mode: cardMode,
+      elements: layoutElements.map((item) => ({ ...item })),
+      undoSteps: layoutPast.length,
+      redoSteps: layoutFuture.length
+    };
+  },
   clearLocalData: clearCurrentFamilyData,
   debugSetPollRemaining(value) {
     pollRemaining = value;
