@@ -1,9 +1,12 @@
 // E-CARE 網頁原型。收訊、紙面與本機紀錄都在瀏覽器裡模擬，沒有雲端。
 
 const STORAGE_KEYS = {
-  MESSAGES: "ecare_messages_v1",
-  SCHEDULES: "ecare_schedules_v1",
-  DEVICE: "ecare_device_v1"
+  ACCOUNTS: "ecare_accounts_v1",
+  SESSION: "ecare_session_v1",
+  MIGRATED: "ecare_legacy_migrated_v1",
+  LEGACY_MESSAGES: "ecare_messages_v1",
+  LEGACY_SCHEDULES: "ecare_schedules_v1",
+  LEGACY_DEVICE: "ecare_device_v1"
 };
 
 const POLL_INTERVAL_SECONDS = 180;
@@ -58,6 +61,8 @@ function defaultDevice() {
   };
 }
 
+let accounts = [];
+let session = null;
 let messages = [];
 let schedules = [];
 let device = defaultDevice();
@@ -108,35 +113,175 @@ function withoutEmoji(text) {
   return String(text || "").replace(/\p{Extended_Pictographic}/gu, "").replace(/[\uFE0F\u200D]/g, "");
 }
 
-function loadStore() {
-  for (let i = localStorage.length - 1; i >= 0; i -= 1) {
-    const key = localStorage.key(i);
-    if (key && key.startsWith(LEGACY_PREFIX)) localStorage.removeItem(key);
-  }
-  try { messages = JSON.parse(localStorage.getItem(STORAGE_KEYS.MESSAGES)) || []; } catch (err) { messages = []; }
-  try { schedules = JSON.parse(localStorage.getItem(STORAGE_KEYS.SCHEDULES)) || []; } catch (err) { schedules = []; }
-  try {
-    device = { ...defaultDevice(), ...(JSON.parse(localStorage.getItem(STORAGE_KEYS.DEVICE)) || {}) };
-  } catch (err) {
-    device = defaultDevice();
-  }
-  delete device.wifiPass;
-  delete device.password;
-  if (!Array.isArray(messages)) messages = [];
-  if (!Array.isArray(schedules)) schedules = [];
+function parseJson(raw, fallback) {
+  try { return JSON.parse(raw); } catch (err) { return fallback; }
 }
 
-function saveMessages() { localStorage.setItem(STORAGE_KEYS.MESSAGES, JSON.stringify(messages)); }
-function saveSchedules() { localStorage.setItem(STORAGE_KEYS.SCHEDULES, JSON.stringify(schedules)); }
-function saveDevice() {
-  const clean = {
-    wifiConnected: !!device.wifiConnected,
-    wifiSsid: device.wifiSsid || "",
-    lastDisplayedMessageId: device.lastDisplayedMessageId,
-    pendingMessageId: device.pendingMessageId,
-    alertedMessageId: device.alertedMessageId
+function storageKeys() {
+  const keys = [];
+  for (let i = 0; i < localStorage.length; i += 1) {
+    const key = localStorage.key(i);
+    if (key) keys.push(key);
+  }
+  return keys;
+}
+
+function accountMessagesKey(accountId) { return `ecare_${accountId}_messages_v1`; }
+function accountSchedulesKey(accountId) { return `ecare_${accountId}_schedules_v1`; }
+function accountDeviceKey(accountId) { return `ecare_${accountId}_device_v1`; }
+
+function sanitizeDevice(raw) {
+  const source = { ...defaultDevice(), ...(raw || {}) };
+  return {
+    wifiConnected: !!source.wifiConnected,
+    wifiSsid: typeof source.wifiSsid === "string" ? source.wifiSsid : "",
+    lastDisplayedMessageId: source.lastDisplayedMessageId || null,
+    pendingMessageId: source.pendingMessageId || null,
+    alertedMessageId: source.alertedMessageId || null
   };
-  localStorage.setItem(STORAGE_KEYS.DEVICE, JSON.stringify(clean));
+}
+
+function stripSecrets(item) {
+  if (!item || typeof item !== "object") return item;
+  delete item.password;
+  delete item.pass;
+  delete item.passwd;
+  delete item.wifiPass;
+  delete item.secret;
+  return item;
+}
+
+function loadAccounts() {
+  const parsed = parseJson(localStorage.getItem(STORAGE_KEYS.ACCOUNTS), []);
+  accounts = Array.isArray(parsed) ? parsed.filter((item) => item && item.accountId && item.name).map((item) => ({
+    accountId: String(item.accountId),
+    name: String(item.name),
+    createdAt: item.createdAt || new Date().toISOString()
+  })) : [];
+}
+
+function saveAccounts() {
+  localStorage.setItem(STORAGE_KEYS.ACCOUNTS, JSON.stringify(accounts.map((item) => ({
+    accountId: item.accountId,
+    name: item.name,
+    createdAt: item.createdAt
+  }))));
+}
+
+function loadSession() {
+  const parsed = parseJson(localStorage.getItem(STORAGE_KEYS.SESSION), null);
+  if (!parsed || !parsed.accountId || !accounts.some((item) => item.accountId === parsed.accountId)) {
+    session = null;
+    return;
+  }
+  session = { accountId: String(parsed.accountId), loggedInAt: parsed.loggedInAt || new Date().toISOString() };
+}
+
+function saveSession() {
+  if (!session) {
+    localStorage.removeItem(STORAGE_KEYS.SESSION);
+    return;
+  }
+  localStorage.setItem(STORAGE_KEYS.SESSION, JSON.stringify({
+    accountId: session.accountId,
+    loggedInAt: session.loggedInAt
+  }));
+}
+
+function currentAccount() {
+  if (!session) return null;
+  return accounts.find((item) => item.accountId === session.accountId) || null;
+}
+
+function loadAccountData() {
+  if (!session) {
+    messages = [];
+    schedules = [];
+    device = defaultDevice();
+    return;
+  }
+  const parsedMessages = parseJson(localStorage.getItem(accountMessagesKey(session.accountId)), []);
+  const parsedSchedules = parseJson(localStorage.getItem(accountSchedulesKey(session.accountId)), []);
+  messages = Array.isArray(parsedMessages) ? parsedMessages.map(stripSecrets) : [];
+  schedules = Array.isArray(parsedSchedules) ? parsedSchedules.map(stripSecrets) : [];
+  device = sanitizeDevice(parseJson(localStorage.getItem(accountDeviceKey(session.accountId)), {}));
+}
+
+function saveMessages() {
+  if (!session) return;
+  localStorage.setItem(accountMessagesKey(session.accountId), JSON.stringify(messages));
+}
+function saveSchedules() {
+  if (!session) return;
+  localStorage.setItem(accountSchedulesKey(session.accountId), JSON.stringify(schedules));
+}
+function saveDevice() {
+  if (!session) return;
+  localStorage.setItem(accountDeviceKey(session.accountId), JSON.stringify(sanitizeDevice(device)));
+}
+
+function normalizeName(name) {
+  return String(name || "").replace(/\s+/g, " ").trim();
+}
+
+function findAccountByName(name) {
+  const key = normalizeName(name);
+  return accounts.find((item) => normalizeName(item.name) === key) || null;
+}
+
+function newAccountId() {
+  return `a${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function migrateLegacyInto(accountId) {
+  if (localStorage.getItem(STORAGE_KEYS.MIGRATED)) return false;
+  const rawMessages = localStorage.getItem(STORAGE_KEYS.LEGACY_MESSAGES);
+  const rawSchedules = localStorage.getItem(STORAGE_KEYS.LEGACY_SCHEDULES);
+  const rawDevice = localStorage.getItem(STORAGE_KEYS.LEGACY_DEVICE);
+  if (rawMessages == null && rawSchedules == null && rawDevice == null) return false;
+
+  const messageKey = accountMessagesKey(accountId);
+  const scheduleKey = accountSchedulesKey(accountId);
+  const deviceKey = accountDeviceKey(accountId);
+
+  if (rawMessages != null) {
+    const incoming = parseJson(rawMessages, []);
+    const existing = parseJson(localStorage.getItem(messageKey), []);
+    const base = Array.isArray(existing) ? existing : [];
+    const seen = new Set(base.map((item) => item && item.id));
+    if (Array.isArray(incoming)) {
+      incoming.forEach((item) => {
+        if (item && item.id && !seen.has(item.id)) base.push(stripSecrets(item));
+      });
+    }
+    localStorage.setItem(messageKey, JSON.stringify(base));
+  }
+
+  if (rawSchedules != null) {
+    const incoming = parseJson(rawSchedules, []);
+    const existing = parseJson(localStorage.getItem(scheduleKey), []);
+    const base = Array.isArray(existing) ? existing : [];
+    const seen = new Set(base.map((item) => item && item.id));
+    if (Array.isArray(incoming)) {
+      incoming.forEach((item) => {
+        if (item && item.id && !seen.has(item.id)) base.push(stripSecrets(item));
+      });
+    }
+    localStorage.setItem(scheduleKey, JSON.stringify(base));
+  }
+
+  if (rawDevice != null) {
+    const existing = localStorage.getItem(deviceKey);
+    const current = existing ? sanitizeDevice(parseJson(existing, {})) : null;
+    const empty = !current || (!current.wifiConnected && !current.wifiSsid && !current.lastDisplayedMessageId);
+    if (empty) localStorage.setItem(deviceKey, JSON.stringify(sanitizeDevice(parseJson(rawDevice, {}))));
+  }
+
+  localStorage.removeItem(STORAGE_KEYS.LEGACY_MESSAGES);
+  localStorage.removeItem(STORAGE_KEYS.LEGACY_SCHEDULES);
+  localStorage.removeItem(STORAGE_KEYS.LEGACY_DEVICE);
+  localStorage.setItem(STORAGE_KEYS.MIGRATED, accountId);
+  return true;
 }
 
 function newId() {
@@ -165,8 +310,21 @@ function makeMessage(fields) {
     fontWeight: weight,
     sentAt: new Date().toISOString(),
     readAt: null,
+    displayedAt: null,
+    confirmedAt: null,
+    origin: fields.origin === "schedule" ? "schedule" : "quick",
     folder: null
   };
+}
+
+function isDisplayed(item) {
+  return !!(item && (item.displayedAt || item.readAt));
+}
+
+function stageOfMessage(item) {
+  if (item.confirmedAt) return "confirmed";
+  if (isDisplayed(item)) return "displayed";
+  return "sent";
 }
 
 function tokenize(body) {
@@ -310,6 +468,11 @@ function updateBanner() {
     pill.classList.toggle("is-online", device.wifiConnected);
   }
   if (!title || !detail) return;
+  if (!session) {
+    title.textContent = "請先進入一個家庭";
+    detail.textContent = "未登入時不會讀取任何家庭的訊息。";
+    return;
+  }
   if (!device.wifiConnected) {
     title.textContent = "尚未連上 Wi-Fi";
     detail.textContent = "連線之後，按裝置上的讀取才會更新紙面。";
@@ -317,11 +480,22 @@ function updateBanner() {
   }
   if (incoming) {
     title.textContent = "有新訊息在等讀取";
-    detail.textContent = "背景檢查只會亮綠燈並響一聲。紙面要按讀取才會換。";
+    detail.textContent = "按讀取會把新的一則更新到紙面，不會把先前那則標成已確定收到。";
+    return;
+  }
+  const current = messages.find((item) => item.id === device.lastDisplayedMessageId);
+  if (current && isDisplayed(current) && !current.confirmedAt) {
+    title.textContent = "紙面已顯示這一則";
+    detail.textContent = "沒有更新的訊息時，再按一次讀取即為已確定收到。紙面不會重刷。";
+    return;
+  }
+  if (current && current.confirmedAt) {
+    title.textContent = "客廳已確定收到";
+    detail.textContent = "紙面維持這一則。";
     return;
   }
   title.textContent = "Wi-Fi 已連上";
-  detail.textContent = device.lastDisplayedMessageId ? "紙面是上次按讀取之後的那一則。" : "目前沒有待讀的新訊息。";
+  detail.textContent = "目前沒有待讀的新訊息。";
 }
 
 function appendRich(parent, body) {
@@ -416,6 +590,10 @@ function refreshPaper(message) {
 
 function runBackgroundCheck(options = {}) {
   const result = document.getElementById("lastCheckResult");
+  if (!session) {
+    if (result) result.textContent = "尚未進入家庭";
+    return "locked";
+  }
   if (!device.wifiConnected) {
     if (result) result.textContent = "未連線，沒有檢查";
     if (!options.quiet) notify("裝置還沒連上 Wi-Fi，這次沒有收取訊息。");
@@ -451,6 +629,10 @@ function runBackgroundCheck(options = {}) {
 
 function pressRead() {
   if (refreshing) return "busy";
+  if (!session) {
+    logSim("尚未進入家庭，讀取沒有作用。");
+    return "locked";
+  }
   playClick();
   pollRemaining = POLL_INTERVAL_SECONDS;
   renderPoll();
@@ -460,27 +642,41 @@ function pressRead() {
     return "offline";
   }
   const incoming = latestIncoming();
-  if (!incoming) {
-    clearAlertState();
-    notify("沒有新的訊息。紙面維持原樣。");
-    logSim("讀取：沒有新訊息。");
+  if (incoming) {
+    const now = new Date().toISOString();
+    incoming.readAt = now;
+    incoming.displayedAt = now;
+    device.lastDisplayedMessageId = incoming.id;
+    device.pendingMessageId = null;
+    device.alertedMessageId = null;
+    setLed(false);
+    saveMessages();
+    saveDevice();
+    refreshPaper(incoming);
+    renderSent();
     updateBanner();
-    return "none";
+    openIsland("客廳已讀取", `${taipeiParts().hm} 紙面已換成新的一則`);
+    notify("客廳已讀取");
+    logSim("讀取：紙面已更新，沒有再播放通知旋律。");
+    return "updated";
   }
-  incoming.readAt = new Date().toISOString();
-  device.lastDisplayedMessageId = incoming.id;
-  device.pendingMessageId = null;
-  device.alertedMessageId = null;
-  setLed(false);
-  saveMessages();
-  saveDevice();
-  refreshPaper(incoming);
-  renderSent();
+  clearAlertState();
+  const current = messages.find((item) => item.id === device.lastDisplayedMessageId);
+  if (current && isDisplayed(current) && !current.confirmedAt) {
+    current.confirmedAt = new Date().toISOString();
+    if (!current.displayedAt) current.displayedAt = current.readAt || current.confirmedAt;
+    saveMessages();
+    renderSent();
+    updateBanner();
+    openIsland("客廳已確定收到", "紙面維持這一則");
+    notify("客廳已確定收到");
+    logSim("讀取：已確定收到，紙面沒有重刷。");
+    return "confirmed";
+  }
+  notify("沒有新的訊息。紙面維持原樣。");
+  logSim("讀取：沒有新訊息。");
   updateBanner();
-  openIsland("客廳已讀取", `${taipeiParts().hm} 紙面已換成新的一則`);
-  notify("客廳已讀取");
-  logSim("讀取：紙面已更新，沒有再播放通知旋律。");
-  return "updated";
+  return "none";
 }
 
 function openIsland(title, desc) {
@@ -495,6 +691,10 @@ function openIsland(title, desc) {
 }
 
 function sendFields(fields) {
+  if (!session) {
+    notify("請先註冊或登入一個家庭。");
+    return null;
+  }
   const message = makeMessage(fields);
   if (!message.body) {
     notify("請先寫下要印在紙上的話。");
@@ -512,17 +712,80 @@ function sendFields(fields) {
 function resend(id) {
   const source = messages.find((item) => item.id === id);
   if (!source) return;
-  sendFields(source);
+  sendFields({ ...source, origin: "quick" });
 }
+
+function buildFlow(steps, currentId) {
+  const order = steps.map((step) => step.id);
+  const currentIndex = order.indexOf(currentId);
+  const list = document.createElement("ol");
+  list.className = "flow";
+  list.setAttribute("aria-label", "狀態流程");
+  steps.forEach((step, index) => {
+    const item = document.createElement("li");
+    item.dataset.step = step.id;
+    if (index < currentIndex) item.classList.add("is-done");
+    if (index === currentIndex) {
+      item.classList.add("is-current");
+      item.setAttribute("aria-current", "step");
+    }
+    if (index < currentIndex) {
+      const mark = document.createElement("span");
+      mark.className = "flow-mark";
+      mark.setAttribute("aria-hidden", "true");
+      mark.textContent = "✓ ";
+      item.appendChild(mark);
+    }
+    item.appendChild(document.createTextNode(step.label));
+    if (index === currentIndex) {
+      const now = document.createElement("span");
+      now.className = "flow-now";
+      now.textContent = "目前";
+      item.appendChild(now);
+    }
+    list.appendChild(item);
+  });
+  return list;
+}
+
+function messageFlow(item) {
+  const steps = [];
+  if (item.origin === "schedule") steps.push({ id: "scheduled", label: "已排程" });
+  steps.push(
+    { id: "sent", label: "已發送" },
+    { id: "displayed", label: "已顯示" },
+    { id: "confirmed", label: "已確定收到" }
+  );
+  return buildFlow(steps, stageOfMessage(item));
+}
+
+function pendingFlow() {
+  return buildFlow([
+    { id: "scheduled", label: "已排程" },
+    { id: "sent", label: "已發送" },
+    { id: "displayed", label: "已顯示" },
+    { id: "confirmed", label: "已確定收到" }
+  ], "scheduled");
+}
+
+function pendingSchedules(now = taipeiParts()) {
+  return schedules.filter((item) => item.lastFiredDate !== now.date);
+}
+
+const STAGE_LABEL = { sent: "已發送", displayed: "已顯示", confirmed: "已確定收到" };
 
 function renderSent() {
   const list = document.getElementById("sentList");
+  const now = taipeiParts();
+  const pending = pendingSchedules(now);
   const sent = document.getElementById("statSent");
-  const read = document.getElementById("statRead");
-  const unread = document.getElementById("statUnread");
-  if (sent) sent.textContent = String(messages.length);
-  if (read) read.textContent = String(messages.filter((item) => item.readAt).length);
-  if (unread) unread.textContent = String(messages.filter((item) => !item.readAt).length);
+  const scheduled = document.getElementById("statScheduled");
+  const displayed = document.getElementById("statDisplayed");
+  const confirmed = document.getElementById("statConfirmed");
+  if (scheduled) scheduled.textContent = String(pending.length);
+  if (sent) sent.textContent = String(messages.filter((item) => !isDisplayed(item)).length);
+  if (displayed) displayed.textContent = String(messages.filter((item) => isDisplayed(item) && !item.confirmedAt).length);
+  if (confirmed) confirmed.textContent = String(messages.filter((item) => item.confirmedAt).length);
   if (!list) return;
   list.replaceChildren();
   const visible = [...messages].sort((a, b) => String(b.sentAt).localeCompare(String(a.sentAt))).filter((item) => {
@@ -530,7 +793,26 @@ function renderSent() {
     if (sentFilter === "important") return item.folder === "important";
     return true;
   });
-  if (!visible.length) {
+  if (sentFilter === "all") {
+    [...pending].sort((a, b) => String(a.time).localeCompare(String(b.time))).forEach((item) => {
+      const card = document.createElement("article");
+      card.className = "sent-card is-scheduled";
+      card.dataset.scheduleId = item.id;
+      const note = document.createElement("p");
+      note.className = "flow-note";
+      note.textContent = "還沒送出，只是已排程";
+      const heading = document.createElement("h4");
+      heading.textContent = `${item.time} ${item.title || "未寫標題"}`;
+      const body = document.createElement("p");
+      body.textContent = item.body;
+      const meta = document.createElement("p");
+      meta.className = "sent-meta";
+      meta.textContent = `${scheduleStatus(item, now)} · 尚未寫成訊息`;
+      card.append(pendingFlow(), note, heading, body, meta);
+      list.appendChild(card);
+    });
+  }
+  if (!visible.length && (sentFilter !== "all" || !pending.length)) {
     const empty = document.createElement("p");
     empty.className = "empty-note";
     empty.textContent = messages.length ? "這個資料夾還沒有訊息。" : "還沒有送出過的訊息。";
@@ -540,6 +822,8 @@ function renderSent() {
   visible.forEach((item) => {
     const card = document.createElement("article");
     card.className = "sent-card";
+    card.dataset.id = item.id;
+    card.dataset.stage = stageOfMessage(item);
     const heading = document.createElement("h4");
     heading.textContent = item.title || "未寫標題";
     const body = document.createElement("p");
@@ -548,7 +832,7 @@ function renderSent() {
     meta.className = "sent-meta";
     const font = fontById(item.fontId);
     const folderName = item.folder === "favorite" ? "常用" : (item.folder === "important" ? "重要" : "未分類");
-    meta.textContent = `${taipeiParts(new Date(item.sentAt)).stamp} · ${item.readAt ? "已讀取" : "尚未讀取"} · ${font.label} · ${folderName}`;
+    meta.textContent = `${taipeiParts(new Date(item.sentAt)).stamp} · ${STAGE_LABEL[stageOfMessage(item)]} · ${font.label} · ${folderName}`;
     const actions = document.createElement("div");
     actions.className = "sent-actions";
     actions.append(
@@ -558,7 +842,7 @@ function renderSent() {
       actionButton("重發", () => resend(item.id)),
       actionButton("刪除", () => removeMessage(item.id))
     );
-    card.append(heading, body, meta, actions);
+    card.append(messageFlow(item), heading, body, meta, actions);
     list.appendChild(card);
   });
 }
@@ -619,6 +903,8 @@ function renderSchedule() {
     const meta = document.createElement("p");
     meta.className = "sent-meta";
     meta.textContent = `${scheduleStatus(item, now)} · ${fontById(item.fontId).label}`;
+    const pending = item.lastFiredDate !== now.date;
+    if (pending) card.appendChild(pendingFlow());
     const actions = document.createElement("div");
     actions.className = "sent-actions";
     actions.appendChild(actionButton("刪除排程", () => {
@@ -626,18 +912,25 @@ function renderSchedule() {
       saveSchedules();
       renderSchedule();
     }));
-    card.append(heading, body, meta, actions);
+    if (pending) {
+      const note = document.createElement("p");
+      note.className = "flow-note";
+      note.textContent = "還沒送出，只是已排程";
+      card.append(note, heading, body, meta, actions);
+    } else {
+      card.append(heading, body, meta, actions);
+    }
     list.appendChild(card);
   });
 }
 
-function checkSchedules() {
-  const now = taipeiParts();
+function checkSchedules(now = taipeiParts()) {
+  if (!session) return;
   let changed = false;
   schedules.forEach((item) => {
     if (item.time === now.hm && item.lastFiredDate !== now.date) {
       item.lastFiredDate = now.date;
-      const message = makeMessage(item);
+      const message = makeMessage({ ...item, origin: "schedule" });
       if (message.body) messages.push(message);
       changed = true;
     }
@@ -909,23 +1202,8 @@ function paintPreviewCanvas() {
   ctx.textAlign = "left";
 }
 
-function clearLocalData() {
-  const keys = [];
-  for (let i = 0; i < localStorage.length; i += 1) keys.push(localStorage.key(i));
-  keys.forEach((key) => {
-    if (key && (key.startsWith("ecare_") || key.startsWith(LEGACY_PREFIX))) localStorage.removeItem(key);
-  });
-  messages = [];
-  schedules = [];
-  device = defaultDevice();
-  pollRemaining = POLL_INTERVAL_SECONDS;
-  setLed(false);
-  paintPaper(null);
-  renderSent();
-  renderSchedule();
-  renderPoll();
-  updateBanner();
-  ["designTitle", "designBody", "designAuthor", "scheduleTitle", "scheduleBody", "cfgWifiSsid", "cfgWifiPass"].forEach((id) => {
+function resetComposer() {
+  ["designTitle", "designBody", "designAuthor", "scheduleTitle", "scheduleBody", "cfgWifiPass"].forEach((id) => {
     const field = document.getElementById(id);
     if (field) field.value = "";
   });
@@ -934,12 +1212,68 @@ function clearLocalData() {
   draft.body = "";
   draft.title = "";
   draft.author = "";
+  draft.color = PAPER.black;
+  draft.fontId = "noto-sans";
+  draft.fontSize = 26;
+  draft.fontWeight = 400;
+  const font = document.getElementById("fontFamily");
+  if (font) font.value = "noto-sans";
+  syncFontControls();
+  syncInkControls();
+  syncSizeControls();
   drawPreview();
-  notify("本機資料已清空。");
-  logSim("已清空本機資料。");
+}
+
+function syncWifiForm() {
+  const ssid = document.getElementById("cfgWifiSsid");
+  const pass = document.getElementById("cfgWifiPass");
+  if (ssid) ssid.value = session ? (device.wifiSsid || "") : "";
+  if (pass) pass.value = "";
+}
+
+function clearCurrentFamilyData() {
+  if (!session) return;
+  messages = [];
+  schedules = [];
+  device = defaultDevice();
+  pollRemaining = POLL_INTERVAL_SECONDS;
+  saveMessages();
+  saveSchedules();
+  saveDevice();
+  setLed(false);
+  paintPaper(null);
+  resetComposer();
+  syncWifiForm();
+  renderSent();
+  renderSchedule();
+  renderPoll();
+  updateBanner();
+  notify("這個家庭的本機資料已清空。");
+  logSim("已清空目前家庭的本機資料。");
+}
+
+function clearAllFamilies() {
+  storageKeys().forEach((key) => {
+    if (key.startsWith("ecare_") || key.startsWith(LEGACY_PREFIX)) localStorage.removeItem(key);
+  });
+  accounts = [];
+  session = null;
+  messages = [];
+  schedules = [];
+  device = defaultDevice();
+  pollRemaining = POLL_INTERVAL_SECONDS;
+  setLed(false);
+  resetComposer();
+  syncWifiForm();
+  renderPoll();
+  showAuth();
+  notify("");
+  setAuthNotice("這個瀏覽器裡的家庭資料已全部清除。");
+  logSim("已清除這個瀏覽器裡的全部家庭。");
 }
 
 function connectWifi() {
+  if (!session) return;
   const ssidField = document.getElementById("cfgWifiSsid");
   const passField = document.getElementById("cfgWifiPass");
   const ssid = ssidField.value.trim();
@@ -958,10 +1292,18 @@ function connectWifi() {
 }
 
 function disconnectWifi() {
+  if (!session) return;
   device.wifiConnected = false;
   saveDevice();
   updateBanner();
   notify("裝置已離線。讀取與定時檢查都不會更新紙面。");
+}
+
+function resetSentFilter() {
+  sentFilter = "all";
+  document.querySelectorAll("#sentFilters .filter-chip").forEach((chip) => {
+    chip.classList.toggle("active", chip.dataset.folder === "all");
+  });
 }
 
 function showTab(id) {
@@ -975,22 +1317,208 @@ function showTab(id) {
     section.classList.toggle("active", section.id === id);
   });
   if (id === "tab-designer") drawPreview();
+  if (id === "tab-sent") renderSent();
+  if (id === "tab-schedule") renderSchedule();
+}
+
+function setAuthNotice(text) {
+  const el = document.getElementById("authNotice");
+  if (!el) return;
+  el.textContent = text || "";
+}
+
+function showAuthMode(mode) {
+  const register = mode !== "login";
+  const registerForm = document.getElementById("registerForm");
+  const loginForm = document.getElementById("loginForm");
+  const registerTab = document.getElementById("btnShowRegister");
+  const loginTab = document.getElementById("btnShowLogin");
+  if (registerForm) registerForm.hidden = !register;
+  if (loginForm) loginForm.hidden = register;
+  if (registerTab) {
+    registerTab.classList.toggle("active", register);
+    registerTab.setAttribute("aria-selected", register ? "true" : "false");
+  }
+  if (loginTab) {
+    loginTab.classList.toggle("active", !register);
+    loginTab.setAttribute("aria-selected", register ? "false" : "true");
+  }
+  setAuthNotice("");
+  if (!register) renderKnownFamilies();
+}
+
+function renderKnownFamilies() {
+  const host = document.getElementById("knownFamilyList");
+  if (!host) return;
+  host.replaceChildren();
+  if (!accounts.length) {
+    const empty = document.createElement("p");
+    empty.className = "empty-note";
+    empty.textContent = "這個瀏覽器裡還沒有家庭。請先註冊。";
+    host.appendChild(empty);
+    return;
+  }
+  accounts.forEach((account) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "family-chip";
+    button.textContent = account.name;
+    button.addEventListener("click", () => loginAccount(account));
+    host.appendChild(button);
+  });
+}
+
+function renderSettingsFamily() {
+  const name = document.getElementById("currentFamilyName");
+  const note = document.getElementById("migrationNote");
+  const account = currentAccount();
+  if (name) name.textContent = account ? account.name : "—";
+  if (!note) return;
+  const migratedId = localStorage.getItem(STORAGE_KEYS.MIGRATED);
+  if (account && migratedId === account.accountId) {
+    note.hidden = false;
+    note.textContent = "已把這個瀏覽器裡原先的本機訊息移到這個家庭。";
+  } else {
+    note.hidden = true;
+    note.textContent = "";
+  }
+}
+
+function setLocked(locked) {
+  const gate = document.getElementById("authGate");
+  const tabs = document.getElementById("appTabs");
+  const nav = document.getElementById("appNav");
+  const banner = document.getElementById("modeStatusBanner");
+  const header = document.querySelector(".app-top-header");
+  if (gate) gate.hidden = !locked;
+  if (tabs) tabs.hidden = locked;
+  if (nav) nav.hidden = locked;
+  if (banner) banner.hidden = locked;
+  if (header) header.hidden = locked;
+  if (locked) notify("");
+}
+
+function showAuth() {
+  setLocked(true);
+  paintPaper(null);
+  setLed(false);
+  renderKnownFamilies();
+  showAuthMode("register");
+  const screen = document.getElementById("epaperScreen");
+  if (screen) screen.setAttribute("aria-label", "電子紙目前是空白的");
+}
+
+function enterApp() {
+  resetSentFilter();
+  setLocked(false);
+  const account = currentAccount();
+  const title = document.getElementById("roomTitle");
+  if (title) title.textContent = account ? account.name : "客廳裝置";
+  renderSettingsFamily();
+  syncWifiForm();
+  paintPaper(messages.find((item) => item.id === device.lastDisplayedMessageId) || null);
+  renderSent();
+  renderSchedule();
+  updateBanner();
+  restoreLed();
+  drawPreview();
+  showTab("tab-designer");
+}
+
+function beginSession(account, migrated) {
+  session = { accountId: account.accountId, loggedInAt: new Date().toISOString() };
+  saveSession();
+  loadAccountData();
+  resetComposer();
+  enterApp();
+  if (migrated) notify("已把這個瀏覽器裡原先的本機訊息移到這個家庭。");
+  else notify(`已進入「${account.name}」。`);
+}
+
+function registerFamily(rawName) {
+  const name = normalizeName(rawName);
+  if (!name) {
+    setAuthNotice("請填寫家庭名稱。");
+    return;
+  }
+  if (findAccountByName(name)) {
+    setAuthNotice("這個瀏覽器裡已經有這個家庭名稱。請換一個，或改為登入。");
+    return;
+  }
+  const account = {
+    accountId: newAccountId(),
+    name,
+    createdAt: new Date().toISOString()
+  };
+  accounts.push(account);
+  saveAccounts();
+  localStorage.setItem(accountMessagesKey(account.accountId), "[]");
+  localStorage.setItem(accountSchedulesKey(account.accountId), "[]");
+  localStorage.setItem(accountDeviceKey(account.accountId), JSON.stringify(sanitizeDevice(defaultDevice())));
+  const migrated = migrateLegacyInto(account.accountId);
+  const field = document.getElementById("registerName");
+  if (field) field.value = "";
+  beginSession(account, migrated);
+}
+
+function loginAccount(account) {
+  const migrated = migrateLegacyInto(account.accountId);
+  const field = document.getElementById("loginName");
+  if (field) field.value = "";
+  setAuthNotice("");
+  beginSession(account, migrated);
+}
+
+function loginByName(rawName) {
+  const name = normalizeName(rawName);
+  if (!name) {
+    setAuthNotice("請填寫或選擇家庭名稱。");
+    return;
+  }
+  const account = findAccountByName(name);
+  if (!account) {
+    setAuthNotice("這個瀏覽器裡沒有這個家庭，請先註冊。");
+    return;
+  }
+  loginAccount(account);
+}
+
+function logout() {
+  resetSentFilter();
+  session = null;
+  saveSession();
+  messages = [];
+  schedules = [];
+  device = defaultDevice();
+  pollRemaining = POLL_INTERVAL_SECONDS;
+  renderPoll();
+  resetComposer();
+  syncWifiForm();
+  showAuth();
+  logSim("已登出。這個家庭的資料仍留在這台瀏覽器。");
 }
 
 function initSplash() {
   const splash = document.getElementById("appSplash");
+  if (!splash) return;
   const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const close = () => {
-    if (!splash || splash.classList.contains("is-gone")) return;
-    if (reduce) {
-      splash.classList.add("is-gone");
-      return;
-    }
-    splash.classList.add("is-leaving");
-    setTimeout(() => splash.classList.add("is-gone"), 460);
+  splash.dataset.startedAt = String(Math.round(performance.now()));
+  let closed = false;
+  const finish = () => {
+    if (closed || splash.classList.contains("is-gone")) return;
+    closed = true;
+    splash.classList.add("is-gone");
+    splash.dataset.endedAt = String(Math.round(performance.now()));
   };
-  document.getElementById("btnSkipSplash")?.addEventListener("click", close);
-  setTimeout(close, reduce ? 400 : 1800);
+  document.getElementById("btnSkipSplash")?.addEventListener("click", finish);
+  if (reduce) {
+    setTimeout(finish, 400);
+    return;
+  }
+  setTimeout(() => {
+    if (!closed) splash.classList.add("is-leaving");
+  }, 1950);
+  setTimeout(finish, 2200);
 }
 
 function bindEvents() {
@@ -1032,8 +1560,23 @@ function bindEvents() {
     });
     renderSent();
   });
+  document.getElementById("btnShowRegister")?.addEventListener("click", () => showAuthMode("register"));
+  document.getElementById("btnShowLogin")?.addEventListener("click", () => showAuthMode("login"));
+  document.getElementById("registerForm")?.addEventListener("submit", (event) => {
+    event.preventDefault();
+    registerFamily(document.getElementById("registerName").value);
+  });
+  document.getElementById("loginForm")?.addEventListener("submit", (event) => {
+    event.preventDefault();
+    loginByName(document.getElementById("loginName").value);
+  });
+  document.getElementById("btnLogout")?.addEventListener("click", logout);
   document.getElementById("scheduleForm")?.addEventListener("submit", (event) => {
     event.preventDefault();
+    if (!session) {
+      notify("請先註冊或登入一個家庭。");
+      return;
+    }
     const time = document.getElementById("scheduleTime").value;
     const body = withoutEmoji(document.getElementById("scheduleBody").value).trim();
     if (!time || !body) {
@@ -1057,6 +1600,7 @@ function bindEvents() {
     document.getElementById("scheduleBody").value = "";
     document.getElementById("scheduleTime").value = "";
     renderSchedule();
+    renderSent();
     checkSchedules();
     notify("排程已存在這台裝置。到點會送出，紙面仍要按讀取。");
   });
@@ -1067,7 +1611,13 @@ function bindEvents() {
   document.getElementById("btnSimulateNfc")?.addEventListener("click", connectWifi);
   document.getElementById("btnDisconnect")?.addEventListener("click", disconnectWifi);
   document.getElementById("btnClearData")?.addEventListener("click", () => {
-    if (confirm("要清空這台裝置上的訊息、排程與連線嗎？")) clearLocalData();
+    if (!session) return;
+    if (confirm("要清空這個家庭在這台瀏覽器裡的訊息、排程與連線嗎？其他家庭不會被刪除。")) clearCurrentFamilyData();
+  });
+  document.getElementById("btnClearAllFamilies")?.addEventListener("click", () => {
+    if (!confirm("要清除這個瀏覽器裡的全部家庭嗎？每個家庭的訊息都會刪掉，而且不能復原。")) return;
+    if (!confirm("再確認一次：真的要刪除這個瀏覽器裡的全部家庭資料嗎？")) return;
+    clearAllFamilies();
   });
   document.getElementById("btnZoomToggle")?.addEventListener("click", () => {
     document.getElementById("epaperScreen")?.classList.toggle("zoom-active");
@@ -1075,7 +1625,7 @@ function bindEvents() {
   });
   document.getElementById("btnDevPoll")?.addEventListener("click", runBackgroundCheck);
   document.getElementById("btnDevMelody")?.addEventListener("click", playMelody);
-  document.getElementById("btnDevClear")?.addEventListener("click", clearLocalData);
+  document.getElementById("btnDevClear")?.addEventListener("click", clearCurrentFamilyData);
   window.addEventListener("pointerdown", () => { audioUnlocked = true; unlockAudio(); }, { once: true });
 }
 
@@ -1089,7 +1639,17 @@ function restoreLed() {
 }
 
 function boot() {
-  loadStore();
+  storageKeys().forEach((key) => {
+    if (key.startsWith(LEGACY_PREFIX)) localStorage.removeItem(key);
+  });
+  loadAccounts();
+  loadSession();
+  if (session) loadAccountData();
+  else {
+    messages = [];
+    schedules = [];
+    device = defaultDevice();
+  }
   if (devMode) document.getElementById("devBench")?.removeAttribute("hidden");
   fillFontSelect(document.getElementById("fontFamily"), draft.fontId);
   fillFontSelect(document.getElementById("scheduleFont"), "noto-sans");
@@ -1100,34 +1660,33 @@ function boot() {
   syncSizeControls();
   initSplash();
   bindEvents();
-  paintPaper(messages.find((item) => item.id === device.lastDisplayedMessageId) || null);
-  renderSent();
-  renderSchedule();
   renderPoll();
   updateClock();
-  updateBanner();
-  restoreLed();
-  drawPreview();
+  if (session) enterApp();
+  else showAuth();
   document.fonts?.ready?.then(drawPreview);
   setInterval(() => {
     pollRemaining -= 1;
     if (pollRemaining <= 0) {
       pollRemaining = POLL_INTERVAL_SECONDS;
-      runBackgroundCheck({ quiet: true });
+      if (session) runBackgroundCheck({ quiet: true });
     }
     renderPoll();
     updateClock();
   }, 1000);
-  setInterval(checkSchedules, 15000);
-  checkSchedules();
+  setInterval(() => checkSchedules(), 15000);
+  if (session) checkSchedules();
 }
 
 window.ecare = {
   POLL_INTERVAL_SECONDS,
   MELODY,
+  taipeiParts,
   runBackgroundCheck,
   pressRead,
-  clearLocalData,
+  checkSchedules,
+  clearCurrentFamilyData,
+  clearLocalData: clearCurrentFamilyData,
   debugSetPollRemaining(value) {
     pollRemaining = value;
     renderPoll();
@@ -1135,8 +1694,11 @@ window.ecare = {
   get melodyCount() { return melodyCount; },
   get pollRemaining() { return pollRemaining; },
   snapshot() {
+    const account = currentAccount();
     return {
-      device: { ...device },
+      accountId: session ? session.accountId : null,
+      familyName: account ? account.name : "",
+      device: sanitizeDevice(device),
       messages: messages.map((item) => ({ ...item })),
       schedules: schedules.map((item) => ({ ...item })),
       melodyCount,
