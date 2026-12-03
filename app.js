@@ -1159,7 +1159,11 @@ function checkSchedules(rawNow = taipeiParts()) {
   saveMessages();
   renderSent();
   updateBanner();
-  logSim("排程到點，已產生一則待讀訊息。紙面未更新。");
+  logSim("排程到點，已產生一則雲端待讀訊息。");
+  // 若目前裝置已連上 Wi-Fi，立即喚醒板子檢查（上一則已讀就直接顯示＋亮燈響聲；未讀則只亮燈響聲不換紙）
+  if (device.wifiConnected) {
+    runBackgroundCheck({ quiet: true });
+  }
 }
 
 const STAGE_LABEL = { sent: "已發送", displayed: "已顯示", confirmed: "已確定收到" };
@@ -1501,6 +1505,18 @@ function syncDeliveryButtonsText() {
   if (topQuickBtn) topQuickBtn.textContent = shortLabel;
   if (topLayoutBtn) topLayoutBtn.textContent = shortLabel;
   if (bottomBtn) bottomBtn.textContent = fullLabel;
+
+  // 同步更新工具按鈕上的發送時間摘要
+  const schLabel = document.getElementById("toolLabelSchedule");
+  if (schLabel) {
+    if (deliveryMode === "once") schLabel.textContent = "時間 · 指定";
+    else if (deliveryMode === "repeat") {
+      const cycleName = repeatCycle === "weekly" ? "每週" : (repeatCycle === "monthly" ? "每月" : "每天");
+      schLabel.textContent = `時間 · ${cycleName}`;
+    } else {
+      schLabel.textContent = "時間 · 立刻";
+    }
+  }
 }
 
 function readDraftFromForm() {
@@ -1678,11 +1694,15 @@ function syncSizeControls() {
 }
 
 function syncInkControls() {
+  let activeLabel = "墨黑";
   document.querySelectorAll("#inkPicker .ink-choice").forEach((button) => {
     const on = button.dataset.color.toUpperCase() === String(draft.color).toUpperCase();
     button.classList.toggle("active", on);
     button.setAttribute("aria-checked", on ? "true" : "false");
+    if (on) activeLabel = button.textContent.trim();
   });
+  const inkLabel = document.getElementById("toolLabelInk");
+  if (inkLabel) inkLabel.textContent = `用色 ${activeLabel}`;
 }
 
 function syncFontControls() {
@@ -2545,9 +2565,7 @@ function sanitizeInk(value, fallback) {
 }
 
 function nearestSize(value) {
-  const n = Number(value);
-  if (!Number.isFinite(n)) return 36;
-  return LAYOUT_SIZES.reduce((best, size) => (Math.abs(size - n) < Math.abs(best - n) ? size : best), LAYOUT_SIZES[0]);
+  return clampNum(value || 36, 16, 140);
 }
 
 function minBox(type) {
@@ -3122,13 +3140,16 @@ function markInk(selector, value) {
 
 function updateInspector() {
   const box = document.getElementById("layoutInspector");
+  const noSelHint = document.getElementById("layoutNoSelectionHint");
   const el = selectedElement();
   if (!box) return;
   if (!el) {
     box.hidden = true;
+    if (noSelHint) noSelHint.hidden = false;
     return;
   }
   box.hidden = false;
+  if (noSelHint) noSelHint.hidden = true;
   const names = {
     text: "文字框",
     icon: "四色貼圖",
@@ -3166,9 +3187,11 @@ function updateInspector() {
         weightHost.appendChild(button);
       });
     }
-    document.querySelectorAll("#layoutSize .font-chip").forEach((button) => {
-      button.classList.toggle("active", Number(button.dataset.size) === Number(el.fontSize));
-    });
+    const lInput = document.getElementById("layoutSizeInput");
+    const lRange = document.getElementById("layoutSizeRange");
+    const elSize = clampNum(el.fontSize || 36, 16, 140);
+    if (lInput) lInput.value = String(elSize);
+    if (lRange) lRange.value = String(elSize);
     document.querySelectorAll("#layoutAlign .font-chip").forEach((button) => {
       button.classList.toggle("active", button.dataset.align === el.align);
     });
@@ -3451,17 +3474,7 @@ function inkButtons(host, kind) {
 }
 
 function buildLayoutSizes() {
-  const host = document.getElementById("layoutSize");
-  if (!host) return;
-  host.replaceChildren();
-  LAYOUT_SIZES.forEach((size) => {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "font-chip";
-    button.dataset.size = String(size);
-    button.textContent = String(size);
-    host.appendChild(button);
-  });
+  // 排版文字框字級已改用 HTML 數字輸入與滑桿（16～140px），無需動態覆寫 #layoutSize
 }
 
 function buildLayoutIconPicker() {
