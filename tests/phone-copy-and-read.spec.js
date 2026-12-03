@@ -1,5 +1,6 @@
 const { test, expect } = require("@playwright/test");
 const fs = require("fs");
+const { writeOnCanvas } = require("./helpers");
 
 test("頁面不再出現禁用詞，註冊連上 Wi-Fi 後送出留言卡並讀取成功", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
@@ -26,9 +27,8 @@ test("頁面不再出現禁用詞，註冊連上 Wi-Fi 後送出留言卡並讀�
   await expect(page.locator("#appConnText")).toHaveText("已連上 客廳網路");
 
   // 於留言卡送出一句話
-  await page.getByRole("button", { name: "留言卡" }).click();
-  await page.locator("#designBody").fill("今天記得喝水");
-  await page.locator("#btnSendDesign").click();
+  await writeOnCanvas(page, "今天記得喝水");
+  await page.locator("#btnSendBottom").click();
   await expect(page.locator("#appNotice")).toHaveText("已記在這台裝置。紙面要等按讀取才會更新。");
 
   await page.locator("#btnDeviceRead").click();

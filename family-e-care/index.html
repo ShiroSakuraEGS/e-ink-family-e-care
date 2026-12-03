@@ -3,12 +3,13 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
   <title>E-CARE — 客廳電子紙</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=JetBrains+Mono:wght@500;700&family=Noto+Sans+TC:wght@400;700&family=Noto+Serif+TC:wght@400;700&display=swap" rel="stylesheet">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="style.css?v=7.0">
+  <link rel="stylesheet" href="style.css?v=9.0">
 </head>
 <body>
   <a class="skip-link" href="#main-content">跳到主要內容</a>
@@ -24,7 +25,7 @@
             <span class="tag-version">原型</span>
             <span class="tag-spec">5.65 吋面板</span>
           </div>
-          <p class="subtext">寫張留言卡，立即或排程送到電子紙。紙上只有發送時間和內文。</p>
+          <p class="subtext">像小畫家一樣在紙上打字、畫圖或放貼圖，立即或排程送到電子紙。</p>
         </div>
       </div>
       <div class="nav-controls">
@@ -40,7 +41,7 @@
       <section class="audience-column" aria-labelledby="app-heading">
         <div class="audience-heading">
           <p class="panel-kicker" id="app-heading">手機這一側</p>
-          <p class="panel-lead">在手機上切換裝置、連 Wi-Fi、寫留言卡或設排程。長輩不用碰這個畫面。</p>
+          <p class="panel-lead">上方工具列選畫筆、文字或貼圖，直接在白紙畫布上創作並送出。</p>
         </div>
 
         <div class="phone-frame">
@@ -73,7 +74,6 @@
             </div>
           </div>
 
-          <!-- 左上角裝置選擇器 ＋ 右上角 Wi-Fi 設定按鈕 -->
           <div class="app-top-header" id="appTopHeader">
             <div class="app-room-info">
               <span class="family-kicker" id="roomTitle">家庭空間</span>
@@ -89,7 +89,6 @@
             </button>
           </div>
 
-          <!-- 左上角展開：多裝置切換與新增面板 -->
           <section class="header-popover" id="devicePopover" aria-label="選擇或新增裝置" hidden>
             <div class="popover-head">
               <strong>選擇要操作的電子紙裝置</strong>
@@ -108,7 +107,6 @@
             </form>
           </section>
 
-          <!-- 右上角展開：Wi-Fi 快速設定與切換面板 -->
           <section class="header-popover" id="wifiPopover" aria-label="Wi-Fi 連線設定" hidden>
             <div class="popover-head">
               <strong><span id="wifiPopoverDeviceName">客廳電子紙</span> · Wi-Fi 設定</strong>
@@ -135,7 +133,7 @@
             <div class="banner-row">
               <div>
                 <div class="mode-title" id="modeBannerTitle">尚未連上 Wi-Fi</div>
-                <div class="mode-detail" id="modeBannerDetail">連線之後，按裝置上的讀取才會更新紙面。</div>
+                <div class="mode-detail" id="modeBannerDetail">連線之後，板子才能收取雲端訊息。</div>
               </div>
               <button type="button" id="btnBannerConnectWifi" class="btn-banner-wifi" hidden>連 Wi-Fi</button>
             </div>
@@ -143,7 +141,6 @@
           <p class="app-notice" id="appNotice" role="status" hidden></p>
 
           <div class="phone-scroll-body">
-            <!-- 第一次進入：整合註冊＋首台裝置＋連 Wi-Fi -->
             <section id="authGate" class="auth-gate" hidden>
               <div class="content-header-card">
                 <h3>進入家庭與連接 Wi-Fi</h3>
@@ -184,212 +181,163 @@
             </section>
 
             <div id="appTabs">
-              <!-- 分頁 1：留言卡（統一編輯內容 ＋ 融合立即發送／單次預約／固定排程） -->
+              <!-- 分頁 1：留言卡（小畫家緊湊工具列 ＋ 直接畫布） -->
               <div id="tab-designer" class="tab-content active">
                 <div id="editingScheduleBanner" class="editing-schedule-banner" hidden>
                   <div>
-                    <strong>正在修改排程</strong>
+                    <strong>修改排程中</strong>
                     <p id="editingScheduleDesc" class="label-hint"></p>
                   </div>
-                  <button type="button" id="btnCancelScheduleEdit" class="btn-sm">取消修改</button>
+                  <button type="button" id="btnCancelScheduleEdit" class="btn-sm">取消</button>
                 </div>
 
-                <div class="card-mode-switch" role="tablist" aria-label="留言卡模式">
-                  <button type="button" id="btnModeQuick" class="filter-chip active" role="tab" aria-selected="true">文字留言</button>
-                  <button type="button" id="btnModeLayout" class="filter-chip" role="tab" aria-selected="false">排版設計</button>
-                </div>
-
-                <!-- 模式 A：文字留言編輯區 -->
-                <div id="quickStudio">
-                  <div class="card-stage-container">
-                    <p class="preview-note">上紙預覽。紙上只會有發送時間與這段內文。</p>
-                    <div class="canvas-wrapper-landscape">
-                      <canvas id="designerCanvas" width="600" height="448"></canvas>
+                <div class="paint-ribbon" id="paintRibbon">
+                  <!-- 第一排：工具箱 ＋ 復原／重做／刪除 -->
+                  <div class="paint-row paint-tools-row">
+                    <div class="paint-tool-group" id="paintToolGroup" role="toolbar" aria-label="小畫家工具箱">
+                      <button type="button" class="paint-icon-btn active" data-paint-tool="select" title="選取／移動縮放" aria-label="選取移動" aria-pressed="true">
+                        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 2l12 9-5.2 1.2L13.5 18l-2.4 1-2.7-5.7L4 17V2z" fill="currentColor"/></svg>
+                      </button>
+                      <button type="button" class="paint-icon-btn" data-paint-tool="text" title="文字：點畫布直接打字" aria-label="文字工具" aria-pressed="false">
+                        <span class="paint-glyph">A</span>
+                      </button>
+                      <button type="button" class="paint-icon-btn" data-paint-tool="brush" title="畫筆" aria-label="畫筆工具" aria-pressed="false">
+                        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M14.8 2.2a2 2 0 0 1 2.8 2.8l-9.2 9.2-4.2 1.4 1.4-4.2 9.2-9.2z" fill="currentColor"/></svg>
+                      </button>
+                      <button type="button" class="paint-icon-btn" data-paint-tool="eraser" title="橡皮擦（擦除畫筆筆跡）" aria-label="橡皮擦" aria-pressed="false">
+                        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M11.6 3.4l5 5a1.5 1.5 0 0 1 0 2.1l-6.2 6.2H5.2l-2.8-2.8a1.5 1.5 0 0 1 0-2.1l7.1-8.4a1.5 1.5 0 0 1 2.1 0zm-5.4 11.3h3.2l2.2-2.2-4.2-4.2-3 3.5 1.8 2.9z" fill="currentColor"/></svg>
+                      </button>
+                      <button type="button" class="paint-icon-btn" id="btnPopShapes" data-pop="shapes" title="形狀" aria-label="形狀選單" aria-expanded="false">
+                        <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4" width="9" height="8" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="13.5" cy="12.5" r="4.5" stroke="currentColor" stroke-width="2" fill="none"/></svg>
+                      </button>
+                      <button type="button" class="paint-icon-btn" id="btnPopStickers" data-pop="stickers" title="四色貼圖" aria-label="貼圖選單" aria-expanded="false">
+                        <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7.5" stroke="currentColor" stroke-width="1.8" fill="none"/><circle cx="7.5" cy="8.5" r="1.1" fill="currentColor"/><circle cx="12.5" cy="8.5" r="1.1" fill="currentColor"/><path d="M6.8 12.2c.8 1.5 2 2.2 3.2 2.2s2.4-.7 3.2-2.2" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg>
+                      </button>
+                      <button type="button" class="paint-icon-btn" id="btnPopTemplates" data-pop="templates" title="版面模板" aria-label="模板選單" aria-expanded="false">
+                        <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="3" width="15" height="14" rx="2" stroke="currentColor" stroke-width="1.8" fill="none"/><line x1="2.5" y1="8" x2="17.5" y2="8" stroke="currentColor" stroke-width="1.8"/><line x1="9.5" y1="8" x2="9.5" y2="17" stroke="currentColor" stroke-width="1.8"/></svg>
+                      </button>
                     </div>
-                    <div class="canvas-action-toolbar">
-                      <button type="button" id="btnSendDesign" class="btn-tool-send">立即送到裝置</button>
-                      <button type="button" id="btnLoadPaper" class="btn-tool-sync">載入紙上內容</button>
+
+                    <div class="paint-history-group">
+                      <button type="button" id="btnLayoutUndo" class="paint-icon-btn" title="復原" aria-label="復原" disabled>↶</button>
+                      <button type="button" id="btnLayoutRedo" class="paint-icon-btn" title="重做" aria-label="重做" disabled>↷</button>
+                      <button type="button" id="btnDeleteEl" class="paint-icon-btn paint-danger-btn" title="刪除選取（沒選取時清空畫布）" aria-label="刪除或清空">✕</button>
                     </div>
                   </div>
 
-                  <div class="studio-panel">
-                    <div class="form-section" style="margin-top:0;">
-                      <label class="studio-label" for="designBody">留言內文</label>
-                      <textarea id="designBody" rows="4" class="modern-textarea" placeholder="寫下要印在紙上的話"></textarea>
+                  <!-- 第二排：字型 ＋ 字級 ＋ 粗體 ＋ 對齊 ＋ 筆觸粗細 ＋ 四色色塊 -->
+                  <div class="paint-row paint-props-row">
+                    <label class="sr-only" for="paintFontSelect">字型</label>
+                    <select id="paintFontSelect" class="paint-select" title="字型"></select>
+
+                    <div class="paint-size-box" title="字級 16～140">
+                      <button type="button" id="btnSizeDec" class="paint-mini-btn" aria-label="縮小字級">−</button>
+                      <label class="sr-only" for="paintSizeInput">字級</label>
+                      <input type="number" id="paintSizeInput" class="paint-num-input" min="16" max="140" step="2" value="42">
+                      <button type="button" id="btnSizeInc" class="paint-mini-btn" aria-label="放大字級">＋</button>
                     </div>
 
-                    <div class="form-section">
-                      <div class="section-label-row">
-                        <span class="studio-label" id="iconPickerLabel">四色圖示</span>
-                        <span class="label-hint">點一下就加進內文</span>
-                      </div>
-                      <div class="icon-picker" id="iconPicker" role="group" aria-labelledby="iconPickerLabel"></div>
+                    <button type="button" id="btnPaintBold" class="paint-mini-toggle active" title="粗體" aria-label="粗體" aria-pressed="true"><strong>B</strong></button>
+                    <button type="button" id="btnPaintAlign" class="paint-mini-toggle" title="對齊（點一下切換）" aria-label="文字對齊">置中</button>
+
+                    <div class="paint-stroke-dots" id="paintStrokeDots" role="group" aria-label="筆觸粗細">
+                      <button type="button" class="stroke-dot-btn" data-width="3" title="細" aria-label="細"><i style="width:5px;height:5px;"></i></button>
+                      <button type="button" class="stroke-dot-btn active" data-width="6" title="中" aria-label="中"><i style="width:9px;height:9px;"></i></button>
+                      <button type="button" class="stroke-dot-btn" data-width="12" title="粗" aria-label="粗"><i style="width:13px;height:13px;"></i></button>
                     </div>
 
-                    <fieldset class="form-section font-fieldset">
-                      <legend class="studio-label">字體設定</legend>
-                      <label class="sub-label" for="fontFamily">字型</label>
-                      <select id="fontFamily" class="modern-select"></select>
-                      <p class="font-note" id="fontNote"></p>
+                    <div class="paint-palette" id="paintPalette" role="radiogroup" aria-label="四色調色盤">
+                      <button type="button" class="swatch-btn active" data-color="#111827" style="background:#111827;" title="墨黑" aria-label="墨黑" role="radio" aria-checked="true"></button>
+                      <button type="button" class="swatch-btn" data-color="#C62828" style="background:#C62828;" title="緋紅" aria-label="緋紅" role="radio" aria-checked="false"></button>
+                      <button type="button" class="swatch-btn" data-color="#E6C200" style="background:#E6C200;" title="黃色" aria-label="黃色" role="radio" aria-checked="false"></button>
+                      <button type="button" class="swatch-btn swatch-white" data-color="#FBF9F5" style="background:#FBF9F5;" title="紙白" aria-label="紙白" role="radio" aria-checked="false"></button>
+                    </div>
+                  </div>
 
-                      <span class="sub-label" id="fontSizeLabel">字級</span>
-                      <div class="font-toggle-group" id="fontSizeSelector" role="group" aria-labelledby="fontSizeLabel">
-                        <button type="button" class="font-chip" data-size="22">標準</button>
-                        <button type="button" class="font-chip active" data-size="26">大</button>
-                        <button type="button" class="font-chip" data-size="30">特大</button>
-                        <button type="button" class="font-chip" data-size="36">超大</button>
-                      </div>
+                  <div class="paint-mini-pop" id="pop-shapes" hidden>
+                    <button type="button" id="btnAddRect" class="paint-chip-btn">▭ 實心矩形</button>
+                    <button type="button" id="btnAddRound" class="paint-chip-btn">▢ 圓角框</button>
+                    <button type="button" id="btnAddEllipse" class="paint-chip-btn">◯ 圓形</button>
+                    <button type="button" id="btnAddLine" class="paint-chip-btn">╱ 直線</button>
+                    <button type="button" id="btnToggleFrame" class="paint-chip-btn">⊞ 外框</button>
+                    <button type="button" id="btnLayerUp" class="paint-chip-btn">↑ 上移一層</button>
+                    <button type="button" id="btnLayerDown" class="paint-chip-btn">↓ 下移一層</button>
+                  </div>
 
-                      <span class="sub-label" id="fontWeightLabel">字重</span>
-                      <div class="font-toggle-group" id="fontWeightSelector" role="group" aria-labelledby="fontWeightLabel"></div>
-                    </fieldset>
+                  <div class="paint-mini-pop" id="pop-stickers" hidden>
+                    <div class="paint-sticker-strip" id="layoutIconPicker" role="group" aria-label="四色貼圖"></div>
+                  </div>
 
-                    <div class="form-section">
-                      <span class="studio-label" id="inkLabel">紙上用色</span>
-                      <div class="ink-picker" id="inkPicker" role="radiogroup" aria-labelledby="inkLabel">
-                        <button type="button" class="ink-choice active" data-color="#111827" role="radio" aria-checked="true">墨黑</button>
-                        <button type="button" class="ink-choice" data-color="#C62828" role="radio" aria-checked="false">緋紅</button>
-                        <button type="button" class="ink-choice" data-color="#E6C200" role="radio" aria-checked="false">黃底</button>
-                        <button type="button" class="ink-choice" data-color="#FBF9F5" role="radio" aria-checked="false">紙白</button>
-                      </div>
+                  <div class="paint-mini-pop" id="pop-templates" hidden>
+                    <div class="paint-template-strip" id="layoutTemplates" role="group" aria-label="版面模板">
+                      <button type="button" class="paint-chip-btn" data-template="center">置中大字</button>
+                      <button type="button" class="paint-chip-btn" data-template="split">左文右圖</button>
+                      <button type="button" class="paint-chip-btn" data-template="remind">黃標提醒</button>
+                      <button type="button" class="paint-chip-btn" data-template="border">紅框問候</button>
+                      <button type="button" class="paint-chip-btn" data-template="stack">上下兩段</button>
                     </div>
                   </div>
                 </div>
 
-                <!-- 模式 B：自由排版設計編輯區 -->
-                <div id="layoutStudio" hidden>
-                  <p class="preview-note">與紙面同比例。上方時間列送出後才會顯示真正時間，不能編輯，內容也排不進去。</p>
+                <!-- 1:1 白紙畫布 -->
+                <div class="paint-canvas-frame">
                   <div class="layout-stage" id="layoutStage">
                     <div class="layout-timebar" id="layoutTimebar" role="note">發送後顯示時間</div>
-                    <div class="layout-board" id="layoutBoard" aria-label="排版畫布"></div>
-                  </div>
-                  <p class="label-hint">點一下選取，再點一下即可打字。按住拖移，右下角可縮放。</p>
-                  <div class="canvas-action-toolbar">
-                    <button type="button" id="btnSendLayout" class="btn-tool-send">立即送到裝置</button>
-                    <button type="button" id="btnLayoutUndo" class="btn-tool-sync" disabled>復原</button>
-                    <button type="button" id="btnLayoutRedo" class="btn-tool-sync" disabled>重做</button>
-                  </div>
-
-                  <div class="studio-panel">
-                    <div class="form-section" style="margin-top:0;">
-                      <span class="studio-label" id="layoutAddLabel">加入</span>
-                      <div class="layout-tool-row" role="group" aria-labelledby="layoutAddLabel">
-                        <button type="button" id="btnAddText" class="font-chip">文字框</button>
-                        <button type="button" id="btnAddRect" class="font-chip">矩形</button>
-                        <button type="button" id="btnAddRound" class="font-chip">圓角矩形</button>
-                        <button type="button" id="btnAddEllipse" class="font-chip">圓／橢圓</button>
-                        <button type="button" id="btnAddLine" class="font-chip">直線</button>
-                        <button type="button" id="btnToggleFrame" class="font-chip">畫布邊框</button>
-                      </div>
-                    </div>
-                    <div class="form-section">
-                      <div class="section-label-row">
-                        <span class="studio-label" id="layoutIconLabel">四色貼圖</span>
-                        <span class="label-hint">點一下就放到畫布</span>
-                      </div>
-                      <div class="icon-picker" id="layoutIconPicker" role="group" aria-labelledby="layoutIconLabel"></div>
-                    </div>
-                    <div class="form-section">
-                      <span class="studio-label" id="layoutTemplateLabel">空白模板</span>
-                      <div class="layout-tool-row" id="layoutTemplates" role="group" aria-labelledby="layoutTemplateLabel">
-                        <button type="button" class="font-chip" data-template="center">置中大字</button>
-                        <button type="button" class="font-chip" data-template="split">左文右圖</button>
-                        <button type="button" class="font-chip" data-template="remind">提醒卡</button>
-                        <button type="button" class="font-chip" data-template="border">邊框問候卡</button>
-                        <button type="button" class="font-chip" data-template="stack">上下兩段</button>
-                      </div>
-                      <p class="font-note">模板只有框線和空白文字框，不會預先寫上人名或句子。</p>
-                    </div>
-                    <div id="layoutInspector" hidden>
-                      <p class="studio-label" id="layoutSelectionLabel">已選取</p>
-                      <div id="layoutTextTools">
-                        <label class="sub-label" for="layoutFont">字型</label>
-                        <select id="layoutFont" class="modern-select"></select>
-                        <p class="font-note" id="layoutFontNote"></p>
-                        <span class="sub-label" id="layoutWeightLabel">字重</span>
-                        <div class="font-toggle-group" id="layoutWeight" role="group" aria-labelledby="layoutWeightLabel"></div>
-                        <span class="sub-label" id="layoutSizeLabel">字級</span>
-                        <div class="font-toggle-group" id="layoutSize" role="group" aria-labelledby="layoutSizeLabel"></div>
-                        <span class="sub-label" id="layoutAlignLabel">對齊</span>
-                        <div class="font-toggle-group" id="layoutAlign" role="group" aria-labelledby="layoutAlignLabel">
-                          <button type="button" class="font-chip" data-align="left">靠左</button>
-                          <button type="button" class="font-chip" data-align="center">置中</button>
-                          <button type="button" class="font-chip" data-align="right">靠右</button>
-                        </div>
-                        <span class="sub-label" id="layoutInkLabel">文字顏色</span>
-                        <div class="ink-picker" id="layoutTextColor" role="group" aria-labelledby="layoutInkLabel"></div>
-                      </div>
-                      <div id="layoutShapeTools">
-                        <span class="sub-label" id="layoutFillLabel">填色</span>
-                        <div class="ink-picker" id="layoutFill" role="group" aria-labelledby="layoutFillLabel"></div>
-                        <span class="sub-label" id="layoutStrokeLabel">描邊</span>
-                        <div class="ink-picker" id="layoutStroke" role="group" aria-labelledby="layoutStrokeLabel"></div>
-                        <span class="sub-label" id="layoutStrokeWidthLabel">邊框</span>
-                        <div class="font-toggle-group" id="layoutStrokeWidth" role="group" aria-labelledby="layoutStrokeWidthLabel">
-                          <button type="button" class="font-chip" data-sw="2">細</button>
-                          <button type="button" class="font-chip" data-sw="4">中</button>
-                          <button type="button" class="font-chip" data-sw="8">粗</button>
-                        </div>
-                      </div>
-                      <div class="layout-tool-row">
-                        <button type="button" id="btnLayerUp" class="font-chip">上移一層</button>
-                        <button type="button" id="btnLayerDown" class="font-chip">下移一層</button>
-                        <button type="button" id="btnDeleteEl" class="font-chip">刪除</button>
-                      </div>
-                    </div>
+                    <div class="layout-board" id="layoutBoard" aria-label="電子紙畫布"></div>
+                    <div class="layout-author-preview" id="layoutAuthorPreview" hidden></div>
                   </div>
                 </div>
 
-                <!-- 統一備註與發送時機面板（文字留言與排版設計共用同一套發送／排程設定） -->
-                <div class="studio-panel unified-delivery-panel" id="unifiedDeliveryPanel">
-                  <div class="split-row">
-                    <label class="studio-label" for="designTitle" style="margin-top:0;">手機備註標題
-                      <input type="text" id="designTitle" class="modern-input" placeholder="只留在手機紀錄，不印上紙" autocomplete="off">
-                    </label>
-                    <label class="studio-label" for="designAuthor" style="margin-top:0;">署名備註
-                      <input type="text" id="designAuthor" class="modern-input" placeholder="只留在手機紀錄，不印上紙" autocomplete="off">
-                    </label>
+                <!-- 畫布下方：署名、發送時間、載入紙面 ＋ 送出 -->
+                <div class="paint-footer-bar">
+                  <div class="paint-footer-chips">
+                    <button type="button" class="paint-meta-btn" id="btnToggleAuthor" aria-expanded="false">
+                      <span id="toolLabelAuthor">✍ 署名</span>
+                    </button>
+                    <button type="button" class="paint-meta-btn" id="btnToggleSchedule" aria-expanded="false">
+                      <span id="toolLabelSchedule">🕒 立刻發送</span>
+                    </button>
+                    <button type="button" class="paint-meta-btn" id="btnLoadPaper" title="把目前電子紙上的內容載回畫布">📥 載入紙面</button>
                   </div>
 
-                  <div class="form-section delivery-timing-box">
+                  <div class="paint-meta-drawer" id="drawerAuthor" hidden>
+                    <label class="sr-only" for="designAuthor">署名</label>
+                    <input type="text" id="designAuthor" class="modern-input" maxlength="24" placeholder="署名（印在紙面右下角，留空不印）" autocomplete="off">
+                  </div>
+
+                  <div class="paint-meta-drawer" id="drawerSchedule" hidden>
                     <div class="section-label-row">
-                      <span class="studio-label" id="deliveryModeLabel">發送時間設定</span>
-                      <span class="label-hint">台北時間 <strong id="taipeiNow">--</strong></span>
+                      <span class="sub-label" style="margin:0;">發送時間</span>
+                      <span class="label-hint">台北 <strong id="taipeiNow">--</strong></span>
                     </div>
-                    <div class="delivery-mode-group" id="deliveryModeSelector" role="radiogroup" aria-labelledby="deliveryModeLabel">
-                      <button type="button" class="filter-chip active" data-delivery="now" role="radio" aria-checked="true">立即發送</button>
+                    <div class="delivery-mode-group" id="deliveryModeSelector" role="radiogroup" aria-label="發送時間設定">
+                      <button type="button" class="filter-chip active" data-delivery="now" role="radio" aria-checked="true">立刻</button>
                       <button type="button" class="filter-chip" data-delivery="once" role="radio" aria-checked="false">指定時間</button>
                       <button type="button" class="filter-chip" data-delivery="repeat" role="radio" aria-checked="false">固定排程</button>
                     </div>
 
-                    <!-- 1. 立即發送說明 -->
-                    <p id="deliveryNowPanel" class="font-note">送出後立即記在目前裝置的待讀清單，按裝置上的「讀取」才會更新紙面。</p>
+                    <p id="deliveryNowPanel" class="font-note">上一則已讀時板子醒來直接顯示新訊息並亮燈響聲；未讀則只亮燈響聲不換紙。</p>
 
-                    <!-- 2. 指定單次日期與時間 -->
                     <div id="deliveryOncePanel" class="delivery-subpanel" hidden>
                       <div class="split-row">
-                        <label class="sub-label" for="scheduleOnceDate">指定日期
+                        <label class="sub-label" for="scheduleOnceDate">日期
                           <input type="date" id="scheduleOnceDate" class="modern-input">
                         </label>
-                        <label class="sub-label" for="scheduleOnceTime">指定時間
+                        <label class="sub-label" for="scheduleOnceTime">時間
                           <input type="time" id="scheduleOnceTime" class="modern-input">
                         </label>
                       </div>
-                      <p class="font-note">將於該日期與時間到點自動送出一則留言，送出後仍需按裝置「讀取」更新紙面。</p>
                     </div>
 
-                    <!-- 3. 固定週期排程（每天／每週／每月） -->
                     <div id="deliveryRepeatPanel" class="delivery-subpanel" hidden>
-                      <span class="sub-label" id="repeatCycleLabel">重複週期</span>
-                      <div class="font-toggle-group" id="repeatCycleSelector" role="radiogroup" aria-labelledby="repeatCycleLabel">
+                      <div class="font-toggle-group" id="repeatCycleSelector" role="radiogroup" aria-label="重複週期">
                         <button type="button" class="font-chip active" data-repeat="daily" role="radio" aria-checked="true">每天</button>
                         <button type="button" class="font-chip" data-repeat="weekly" role="radio" aria-checked="false">每週</button>
                         <button type="button" class="font-chip" data-repeat="monthly" role="radio" aria-checked="false">每月</button>
                       </div>
 
                       <div id="repeatWeeklyBox" class="repeat-detail-box" hidden>
-                        <span class="sub-label" id="weekdayGroupLabel">選擇星期幾（可複選）</span>
-                        <div class="weekday-picker" id="weekdayPicker" role="group" aria-labelledby="weekdayGroupLabel">
+                        <div class="weekday-picker" id="weekdayPicker" role="group" aria-label="選擇星期幾">
                           <button type="button" class="weekday-chip active" data-day="1" aria-pressed="true">一</button>
                           <button type="button" class="weekday-chip" data-day="2" aria-pressed="false">二</button>
                           <button type="button" class="weekday-chip" data-day="3" aria-pressed="false">三</button>
@@ -401,22 +349,20 @@
                       </div>
 
                       <div id="repeatMonthlyBox" class="repeat-detail-box" hidden>
-                        <label class="sub-label" for="repeatMonthDay">每月發送日</label>
+                        <label class="sr-only" for="repeatMonthDay">每月發送日</label>
                         <select id="repeatMonthDay" class="modern-select"></select>
-                        <p class="font-note">若當月天數不足（例如 2 月設定 31 日），會在當月最後一天送出。</p>
                       </div>
 
-                      <label class="sub-label" for="scheduleRepeatTime">固定發送時間</label>
+                      <label class="sub-label" for="scheduleRepeatTime">發送時間</label>
                       <input type="time" id="scheduleRepeatTime" class="modern-input">
-                      <p class="font-note">建立後可在「已發送 ➔ 已排程」檢視、修改或停用。</p>
                     </div>
                   </div>
 
-                  <button type="button" id="btnSendBottom" class="btn-action-send">立即送到客廳電子紙</button>
+                  <button type="button" id="btnSendBottom" class="btn-action-send">送到「客廳電子紙」</button>
                 </div>
               </div>
 
-              <!-- 分頁 2：已發送（整合已排程管理、常用與重要分類） -->
+              <!-- 分頁 2：已發送 -->
               <div id="tab-sent" class="tab-content">
                 <div class="content-header-card">
                   <h3>發過的訊息與排程</h3>
@@ -437,7 +383,7 @@
                 <div class="sent-list" id="sentList"></div>
               </div>
 
-              <!-- 分頁 3：設定（家庭帳號、多裝置管理與連線備用入口） -->
+              <!-- 分頁 3：設定 -->
               <div id="tab-settings" class="tab-content">
                 <div class="modern-card" id="familyCard">
                   <h4>目前的家庭</h4>
@@ -445,12 +391,10 @@
                   <p class="font-note">一個家庭可綁定多台電子紙裝置（於左上角切換）。沒有密碼，也不能在別的手機自動登入。</p>
                   <p class="font-note" id="migrationNote" hidden></p>
                   <button type="button" id="btnLogout" class="btn-ghost btn-block">登出</button>
-                  <p class="font-note">登出只會離開。這個家庭各台裝置的留言、排程與紙面狀態仍留在這台瀏覽器。</p>
                 </div>
 
                 <div class="modern-card" id="deviceManageCard">
                   <h4>這個家庭的電子紙裝置</h4>
-                  <p class="font-note">點左上角裝置名稱可快速切換或新增；下方可修改目前裝置名稱或管理裝置。</p>
                   <div class="settings-device-list" id="settingsDeviceList"></div>
                   <form id="renameDeviceForm" class="rename-row" autocomplete="off">
                     <label class="sub-label" for="renameDeviceInput">重新命名目前裝置</label>
@@ -463,7 +407,6 @@
 
                 <div class="modern-card" id="wifiSettingsCard">
                   <h4>目前裝置的 Wi-Fi 連線</h4>
-                  <p class="font-note">日常可直接點右上角「Wi-Fi 設定」快速切換網路；此處亦可模擬貼近寫入。密碼不會被保存。</p>
                   <form id="wifiForm" autocomplete="off">
                     <label class="studio-label" for="cfgWifiSsid">Wi-Fi 名稱</label>
                     <input type="text" id="cfgWifiSsid" class="modern-input" maxlength="40" autocomplete="off" placeholder="請自己填寫">
@@ -474,24 +417,12 @@
                   </form>
                 </div>
 
-                <div class="modern-card">
-                  <h4>這台原型在做什麼</h4>
-                  <ul class="spec-list">
-                    <li>面板：5.65 吋、600×448、橫向。只用黑、紅、白、黃。</li>
-                    <li>左上角可切換或新增多台裝置；右上角可隨時設定或切換 Wi-Fi。</li>
-                    <li>留言卡整合文字留言、排版設計，並可選擇立即發送、指定時間或每天／每週／每月固定排程。</li>
-                    <li>未碰裝置時，每 3 分鐘檢查一次。有新訊息才亮綠燈並響一聲，紙面要按讀取才更新。</li>
-                    <li>紙面已顯示這一則、且沒有更新的訊息時，再按一次讀取才是已確定收到。</li>
-                    <li>目標售價仍希望在 NT$2,000 以內。這裡還沒有接到真正的電子紙。</li>
-                  </ul>
-                </div>
                 <button type="button" id="btnClearData" class="btn-ghost btn-block">清空目前裝置的本機資料</button>
                 <button type="button" id="btnClearAllFamilies" class="btn-ghost btn-block">清除這個瀏覽器裡的全部家庭</button>
               </div>
             </div>
           </div>
 
-          <!-- 精簡為 3 欄底部導覽列：留言卡、已發送、設定 -->
           <nav class="app-bottom-bar" id="appNav" aria-label="E-CARE 手機功能">
             <button type="button" class="nav-tab-item active" data-tab="tab-designer" aria-current="page">留言卡</button>
             <button type="button" class="nav-tab-item" data-tab="tab-sent">已發送</button>
@@ -504,7 +435,7 @@
       <section class="device-showcase" aria-labelledby="device-heading">
         <div class="audience-heading">
           <p class="panel-kicker">長輩這一側</p>
-          <p class="panel-lead">外框比 5.65 吋面板大。紙上沒有時鐘，只有按讀取之後的那一則。</p>
+          <p class="panel-lead">上一則已讀時板子醒來直接顯示新訊息並亮燈響聲；上一則未讀則亮燈響聲、按讀取才換紙。</p>
         </div>
         <div class="showcase-header">
           <div>
@@ -545,7 +476,7 @@
             </div>
             <div class="shell-side">
               <button type="button" id="btnDeviceRead" class="read-key">讀取</button>
-              <p class="read-hint">沒有更新的訊息時，再按一次即為已確定收到。</p>
+              <p class="read-hint">新訊息顯示後按一下即確定收到；有待讀新訊息則換新紙。</p>
               <p class="shell-brand">E-CARE</p>
               <p class="shell-port">Type-C</p>
             </div>
@@ -567,6 +498,6 @@
       </section>
     </main>
   </div>
-  <script src="app.js?v=7.0"></script>
+  <script src="app.js?v=9.0"></script>
 </body>
 </html>

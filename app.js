@@ -99,7 +99,7 @@ let draft = {
 };
 
 // 留言卡編輯與發送時機狀態
-let cardMode = "quick";
+let cardMode = "layout";
 let deliveryMode = "now";        // "now" | "once" | "repeat"
 let repeatCycle = "daily";       // "daily" | "weekly" | "monthly"
 let selectedWeekdays = [1];      // 1(週一) ~ 7(週日)
@@ -966,7 +966,7 @@ function sendFields(fields) {
   if (fields.kind === "layout") {
     const layout = exportLayout(fields.layout);
     if (!layoutHasContent(layout)) {
-      notify("請先放上文字或四色圖示，再送到客廳。");
+      notify("請先在畫布上打字、手繪或放貼圖，再送到客廳。");
       return null;
     }
     const message = makeMessage({ ...fields, deviceId: fields.deviceId || device.deviceId, kind: "layout", layout });
@@ -1379,29 +1379,8 @@ function editScheduleInComposer(id) {
   if (!target) return;
   editingScheduleId = target.id;
 
-  document.getElementById("designTitle").value = target.title || "";
-  document.getElementById("designAuthor").value = target.author || "";
-
-  if (target.kind === "layout" && target.layout) {
-    const before = snapshotElements();
-    layoutElements = normalizeElements(target.layout.elements);
-    layoutSelectedId = null;
-    pushPast(before);
-    showCardMode("layout");
-  } else {
-    showCardMode("quick");
-    document.getElementById("designBody").value = target.body || "";
-    draft.body = target.body || "";
-    draft.fontId = target.fontId;
-    draft.fontSize = target.fontSize;
-    draft.fontWeight = target.fontWeight;
-    draft.color = target.color;
-    document.getElementById("fontFamily").value = target.fontId;
-    syncFontControls();
-    syncInkControls();
-    syncSizeControls();
-    drawPreview();
-  }
+  setAuthorValue(target.author || "");
+  loadElementsIntoCanvas(target);
 
   if (target.scheduleType === "once") {
     setDeliveryMode("once");
@@ -1509,12 +1488,12 @@ function syncDeliveryButtonsText() {
   // 同步更新工具按鈕上的發送時間摘要
   const schLabel = document.getElementById("toolLabelSchedule");
   if (schLabel) {
-    if (deliveryMode === "once") schLabel.textContent = "時間 · 指定";
+    if (deliveryMode === "once") schLabel.textContent = "🕒 指定時間";
     else if (deliveryMode === "repeat") {
       const cycleName = repeatCycle === "weekly" ? "每週" : (repeatCycle === "monthly" ? "每月" : "每天");
-      schLabel.textContent = `時間 · ${cycleName}`;
+      schLabel.textContent = `🕒 ${cycleName}`;
     } else {
-      schLabel.textContent = "時間 · 立刻";
+      schLabel.textContent = "🕒 立刻發送";
     }
   }
 }
@@ -1537,7 +1516,7 @@ function submitUnifiedCard() {
   if (cardMode === "layout") {
     const layout = exportLayout({ elements: layoutElements });
     if (!layoutHasContent(layout)) {
-      notify("請先放上文字或四色圖示，再送到客廳。");
+      notify("請先在畫布上打字、手繪或放貼圖，再送到客廳。");
       return;
     }
     payload = {
@@ -1580,8 +1559,8 @@ function submitUnifiedCard() {
   // 1. 立即發送
   if (deliveryMode === "now") {
     if (editingScheduleId) cancelScheduleEdit();
-    sendFields({ ...payload, origin: "quick", deviceId: device.deviceId });
-    if (cardMode === "quick") drawPreview();
+    const sent = sendFields({ ...payload, origin: "quick", deviceId: device.deviceId });
+    if (sent) clearCanvasAfterSend();
     return;
   }
 
@@ -1601,6 +1580,7 @@ function submitUnifiedCard() {
       weekdays: [1],
       monthDay: 1
     });
+    clearCanvasAfterSend();
     return;
   }
 
@@ -1623,6 +1603,18 @@ function submitUnifiedCard() {
     weekdays: [...selectedWeekdays].sort((a, b) => a - b),
     monthDay
   });
+  clearCanvasAfterSend();
+}
+
+// 送出或建立排程後清空畫布，方便寫下一張；按復原可找回剛剛的內容
+function clearCanvasAfterSend() {
+  if (!layoutElements.length) return;
+  const before = snapshotElements();
+  layoutElements = [];
+  layoutSelectedId = null;
+  pushPast(before);
+  renderLayout();
+  saveLayoutDraft();
 }
 
 function upsertScheduleRecord(spec) {
@@ -1662,24 +1654,46 @@ function loadPaperIntoDraft() {
     notify("紙上還沒有訊息。");
     return;
   }
-  if (current.kind === "layout" && current.layout) {
-    loadLayoutMessage(current.id);
-    return;
+  setAuthorValue(current.author || "");
+  loadElementsIntoCanvas(current);
+  notify("已把紙上那一則載回畫布。");
+}
+
+// 小畫家：設定署名欄位並同步預覽與按鈕文字
+function setAuthorValue(value) {
+  const field = document.getElementById("designAuthor");
+  if (field) field.value = value || "";
+  field?.dispatchEvent(new Event("input"));
+}
+
+// 小畫家：把一則訊息或排程（排版卡或舊版文字卡）載回畫布
+function loadElementsIntoCanvas(source) {
+  const before = snapshotElements();
+  if (source.kind === "layout" && source.layout) {
+    layoutElements = normalizeElements(source.layout.elements);
+  } else {
+    const look = inkStyle(source.color);
+    const el = normalizeElement({
+      id: newId(),
+      type: "text",
+      text: source.body || "",
+      x: 20, y: 20, w: BOARD_W - 40, h: BOARD_H - 40,
+      fontId: source.fontId,
+      fontSize: source.fontSize || 42,
+      fontWeight: source.fontWeight || 700,
+      color: look.text,
+      align: "center",
+      fill: look.band || "none",
+      stroke: "none",
+      strokeWidth: 0
+    });
+    layoutElements = el ? [el] : [];
   }
-  showCardMode("quick");
-  document.getElementById("designTitle").value = current.title || "";
-  document.getElementById("designBody").value = current.body || "";
-  document.getElementById("designAuthor").value = current.author || "";
-  draft.fontId = current.fontId;
-  draft.fontSize = current.fontSize;
-  draft.fontWeight = current.fontWeight;
-  draft.color = current.color;
-  document.getElementById("fontFamily").value = current.fontId;
-  syncFontControls();
-  syncInkControls();
-  syncSizeControls();
-  drawPreview();
-  notify("已把紙上那一則載回編輯區。");
+  layoutSelectedId = null;
+  pushPast(before);
+  showTab("tab-designer");
+  showCardMode("layout");
+  saveLayoutDraft();
 }
 
 function syncSizeControls() {
@@ -2409,7 +2423,7 @@ function enterApp() {
   renderSent();
   updateBanner();
   restoreLed();
-  showCardMode("quick");
+  showCardMode("layout");
   showTab("tab-designer");
 }
 
@@ -2577,6 +2591,28 @@ function minBox(type) {
 
 function normalizeElement(raw) {
   if (!raw || typeof raw !== "object") return null;
+  // 小畫家手繪筆跡：以整張畫布座標儲存點位
+  if (raw.type === "path") {
+    const pts = Array.isArray(raw.points)
+      ? raw.points
+        .filter((p) => Array.isArray(p) && p.length >= 2)
+        .slice(0, 3000)
+        .map((p) => [Math.round(clampNum(p[0], 0, BOARD_W) * 10) / 10, Math.round(clampNum(p[1], 0, BOARD_H) * 10) / 10])
+      : [];
+    if (!pts.length) return null;
+    return {
+      id: String(raw.id || newId()),
+      type: "path",
+      x: 0,
+      y: 0,
+      w: BOARD_W,
+      h: BOARD_H,
+      fill: "none",
+      stroke: sanitizeInk(raw.stroke, PAPER.black),
+      strokeWidth: clampNum(raw.strokeWidth || 6, 1, 40),
+      points: pts
+    };
+  }
   const types = ["text", "icon", "rect", "roundRect", "ellipse", "line"];
   if (!types.includes(raw.type)) return null;
   const min = minBox(raw.type);
@@ -2638,7 +2674,7 @@ function exportLayout(layout) {
 
 function layoutHasContent(layout) {
   return (layout.elements || []).some((el) => {
-    if (el.type === "icon") return true;
+    if (el.type === "icon" || el.type === "path") return true;
     if (el.type === "text" && String(el.text || "").trim()) return true;
     return false;
   });
@@ -2751,20 +2787,22 @@ function nextOrigin(w, h) {
 }
 
 function addTextBox(partial = {}) {
-  const w = partial.w || 170;
-  const h = partial.h || 96;
+  const w = partial.w || 260;
+  const h = partial.h || Math.max(60, Math.round(paint.size * 1.6));
   const pos = partial.x == null ? nextOrigin(w, h) : { x: partial.x, y: partial.y };
+  const font = fontById(paint.fontId);
+  const weight = paint.bold && font.weights.includes(700) ? 700 : font.weights[0];
   return addElement({
     type: "text",
     text: "",
-    fontId: "noto-sans",
-    fontSize: 36,
-    fontWeight: 700,
-    color: PAPER.black,
-    align: "left",
+    fontId: font.id,
+    fontSize: paint.size,
+    fontWeight: weight,
+    color: paint.color,
+    align: paint.align,
     fill: "none",
-    stroke: PAPER.black,
-    strokeWidth: 2,
+    stroke: "none",
+    strokeWidth: 0,
     ...partial,
     x: pos.x,
     y: pos.y,
@@ -2800,16 +2838,12 @@ function addShape(type) {
     w: wide,
     h: high,
     fill: "none",
-    stroke: PAPER.black,
-    strokeWidth: 4
+    stroke: paint.color,
+    strokeWidth: Math.max(2, paint.stroke)
   };
-  if (type === "rect") {
-    raw.fill = PAPER.yellow;
-    raw.stroke = "none";
-    raw.strokeWidth = 0;
-  }
-  if (type === "ellipse") {
-    raw.fill = PAPER.red;
+  // 實心矩形與圓形使用目前調色盤顏色填滿
+  if (type === "rect" || type === "ellipse") {
+    raw.fill = paint.color;
     raw.stroke = "none";
     raw.strokeWidth = 0;
   }
@@ -2927,7 +2961,17 @@ function moveLayer(dir) {
 
 function deleteSelected() {
   const index = layoutElements.findIndex((item) => item.id === layoutSelectedId);
-  if (index < 0) return;
+  if (index < 0) {
+    // 沒有選取時，詢問是否清空整張畫布
+    if (!layoutElements.length) return;
+    if (!confirm("要清空整張畫布嗎？可以用復原找回來。")) return;
+    const before = snapshotElements();
+    layoutElements = [];
+    pushPast(before);
+    renderLayout();
+    saveLayoutDraft();
+    return;
+  }
   const before = snapshotElements();
   layoutElements.splice(index, 1);
   layoutSelectedId = null;
@@ -3013,6 +3057,24 @@ function shapeSvg(el) {
   return svg;
 }
 
+function pathSvg(el) {
+  // 手繪筆跡：以整張畫布座標畫出圓頭折線
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", `0 0 ${BOARD_W} ${BOARD_H}`);
+  svg.setAttribute("preserveAspectRatio", "none");
+  const line = document.createElementNS(ns, "polyline");
+  const pts = el.points.length === 1 ? [el.points[0], [el.points[0][0] + 0.1, el.points[0][1] + 0.1]] : el.points;
+  line.setAttribute("points", pts.map((p) => `${p[0]},${p[1]}`).join(" "));
+  line.setAttribute("fill", "none");
+  line.setAttribute("stroke", el.stroke);
+  line.setAttribute("stroke-width", String(el.strokeWidth));
+  line.setAttribute("stroke-linecap", "round");
+  line.setAttribute("stroke-linejoin", "round");
+  svg.appendChild(line);
+  return svg;
+}
+
 function renderLayoutElement(el, interactive) {
   const node = document.createElement("div");
   node.className = "layout-el";
@@ -3020,6 +3082,10 @@ function renderLayoutElement(el, interactive) {
   node.dataset.type = el.type;
   if (interactive && el.id === layoutSelectedId) node.classList.add("is-selected");
   applyBox(node, el);
+  if (el.type === "path") {
+    node.appendChild(pathSvg(el));
+    return node;
+  }
   if (el.type === "text") {
     node.style.background = el.fill === "none" ? "transparent" : el.fill;
     if (el.stroke !== "none" && el.strokeWidth > 0) {
@@ -3139,6 +3205,7 @@ function markInk(selector, value) {
 }
 
 function updateInspector() {
+  syncPaintProps();
   const box = document.getElementById("layoutInspector");
   const noSelHint = document.getElementById("layoutNoSelectionHint");
   const el = selectedElement();
@@ -3216,6 +3283,8 @@ function boardScale() {
 
 function onLayoutPointerDown(event) {
   if (event.button != null && event.button !== 0) return;
+  // 小畫家：非選取工具（文字／畫筆／橡皮擦）交由小畫家邏輯處理
+  if (paint.tool !== "select" && handlePaintPointerDown(event)) return;
   const board = document.getElementById("layoutBoard");
   if (!board) return;
   const handle = event.target.closest?.(".layout-resize");
@@ -3517,6 +3586,343 @@ function initLayoutEditor() {
 // 全域事件綁定與初始化
 // ============================================================================
 
+// ============================================================================
+// 小畫家（MS Paint）工作台：工具箱、四色調色盤、手繪畫筆與橡皮擦
+// ============================================================================
+
+const paint = {
+  tool: "select",       // select | text | brush | eraser
+  color: PAPER.black,
+  fontId: "noto-sans",
+  size: 42,
+  bold: true,
+  align: "center",
+  stroke: 6,
+  drawing: null          // 手繪或擦除進行中的暫存狀態
+};
+const ALIGN_CYCLE = ["left", "center", "right"];
+const ALIGN_LABEL = { left: "靠左", center: "置中", right: "靠右" };
+
+function boardPoint(event) {
+  const board = document.getElementById("layoutBoard");
+  if (!board) return null;
+  const rect = board.getBoundingClientRect();
+  if (rect.width < 2 || rect.height < 2) return null;
+  return [
+    clampNum((event.clientX - rect.left) * (BOARD_W / rect.width), 0, BOARD_W),
+    clampNum((event.clientY - rect.top) * (BOARD_H / rect.height), 0, BOARD_H)
+  ];
+}
+
+function setPaintTool(tool) {
+  paint.tool = ["select", "text", "brush", "eraser"].includes(tool) ? tool : "select";
+  document.querySelectorAll("#paintToolGroup [data-paint-tool]").forEach((btn) => {
+    const on = btn.dataset.paintTool === paint.tool;
+    btn.classList.toggle("active", on);
+    btn.setAttribute("aria-pressed", on ? "true" : "false");
+  });
+  const board = document.getElementById("layoutBoard");
+  if (board) board.dataset.tool = paint.tool;
+  if (paint.tool !== "select" && layoutSelectedId) {
+    layoutSelectedId = null;
+    syncSelectionChrome();
+  }
+  closePaintPops();
+}
+
+function closePaintPops() {
+  document.querySelectorAll(".paint-mini-pop").forEach((pop) => { pop.hidden = true; });
+  document.querySelectorAll("#paintToolGroup [data-pop]").forEach((btn) => btn.setAttribute("aria-expanded", "false"));
+}
+
+function togglePaintPop(name) {
+  const pop = document.getElementById(`pop-${name}`);
+  const btn = document.querySelector(`#paintToolGroup [data-pop="${name}"]`);
+  if (!pop) return;
+  const opening = pop.hidden;
+  closePaintPops();
+  if (opening) {
+    pop.hidden = false;
+    btn?.setAttribute("aria-expanded", "true");
+  }
+}
+
+// 依目前選取的元件，把屬性列（字型、字級、粗體、對齊、顏色、粗細）同步顯示
+function syncPaintProps() {
+  const el = typeof selectedElement === "function" ? selectedElement() : null;
+  if (el && el.type === "text") {
+    paint.fontId = el.fontId;
+    paint.size = el.fontSize;
+    paint.bold = Number(el.fontWeight) >= 700;
+    paint.align = el.align;
+    paint.color = el.color;
+  } else if (el && el.type !== "icon") {
+    const c = el.fill && el.fill !== "none" ? el.fill : el.stroke;
+    if (c && c !== "none") paint.color = c;
+    if (el.strokeWidth) paint.stroke = el.strokeWidth;
+  }
+  const fontSel = document.getElementById("paintFontSelect");
+  if (fontSel && fontSel.value !== paint.fontId) fontSel.value = paint.fontId;
+  const sizeInput = document.getElementById("paintSizeInput");
+  if (sizeInput && document.activeElement !== sizeInput) sizeInput.value = String(paint.size);
+  const boldBtn = document.getElementById("btnPaintBold");
+  const font = fontById(paint.fontId);
+  if (boldBtn) {
+    boldBtn.classList.toggle("active", paint.bold);
+    boldBtn.setAttribute("aria-pressed", paint.bold ? "true" : "false");
+    boldBtn.disabled = font.weights.length < 2;
+  }
+  const alignBtn = document.getElementById("btnPaintAlign");
+  if (alignBtn) alignBtn.textContent = ALIGN_LABEL[paint.align] || "置中";
+  document.querySelectorAll("#paintPalette .swatch-btn").forEach((btn) => {
+    const on = btn.dataset.color.toUpperCase() === String(paint.color).toUpperCase();
+    btn.classList.toggle("active", on);
+    btn.setAttribute("aria-checked", on ? "true" : "false");
+  });
+  document.querySelectorAll("#paintStrokeDots .stroke-dot-btn").forEach((btn) => {
+    btn.classList.toggle("active", Number(btn.dataset.width) === Number(paint.stroke));
+  });
+}
+
+// 把屬性列的變更套用到目前選取的元件
+function applyPaintToSelection(kind) {
+  const el = selectedElement();
+  if (!el) {
+    syncPaintProps();
+    return;
+  }
+  if (el.type === "text") {
+    const font = fontById(paint.fontId);
+    const weight = paint.bold && font.weights.includes(700) ? 700 : font.weights[0];
+    updateSelected({ fontId: font.id, fontSize: paint.size, fontWeight: weight, align: paint.align, color: paint.color });
+    return;
+  }
+  if (el.type === "icon") return;
+  if (kind === "color") {
+    if (el.type === "rect" || el.type === "ellipse" || el.type === "roundRect") {
+      if (el.fill !== "none") updateSelected({ fill: paint.color });
+      else updateSelected({ stroke: paint.color });
+    } else {
+      updateSelected({ stroke: paint.color });
+    }
+  } else if (kind === "stroke") {
+    const patch = { strokeWidth: paint.stroke };
+    if (el.stroke === "none") patch.stroke = paint.color;
+    updateSelected(patch);
+  }
+}
+
+function setPaintSize(value) {
+  paint.size = clampNum(Math.round(Number(value) || 42), 16, 140);
+  applyPaintToSelection("size");
+  syncPaintProps();
+}
+
+function eraseAt(point) {
+  const st = paint.drawing;
+  const before = layoutElements.length;
+  layoutElements = layoutElements.filter((el) => {
+    if (el.type !== "path") return true;
+    const reach = el.strokeWidth / 2 + 12;
+    return !el.points.some((p) => Math.hypot(p[0] - point[0], p[1] - point[1]) <= reach);
+  });
+  if (layoutElements.length !== before) {
+    if (st) st.changed = true;
+    renderLayout();
+  }
+}
+
+// 小畫家工具的按下處理；回傳 true 表示已處理，不再走選取拖曳邏輯
+function handlePaintPointerDown(event) {
+  const point = boardPoint(event);
+  if (!point) return false;
+  const board = document.getElementById("layoutBoard");
+
+  if (paint.tool === "text") {
+    const hitNode = event.target.closest?.(".layout-el");
+    const hit = hitNode ? layoutElements.find((item) => item.id === hitNode.dataset.id) : null;
+    if (hit && hit.type === "text") {
+      // 點到既有文字框：直接進入編輯
+      event.preventDefault();
+      layoutSelectedId = hit.id;
+      syncSelectionChrome();
+      focusTextElement(hit.id);
+      return true;
+    }
+    event.preventDefault();
+    const w = 260;
+    const h = Math.max(60, Math.round(paint.size * 1.6));
+    const el = addTextBox({
+      x: clampNum(point[0] - 20, 0, BOARD_W - w),
+      y: clampNum(point[1] - h / 2, 0, BOARD_H - h),
+      w,
+      h
+    });
+    setPaintTool("select");
+    if (el) {
+      layoutSelectedId = el.id;
+      syncSelectionChrome();
+      focusTextElement(el.id);
+    }
+    return true;
+  }
+
+  if (paint.tool === "brush") {
+    event.preventDefault();
+    paint.drawing = {
+      mode: "brush",
+      pointerId: event.pointerId,
+      before: snapshotElements(),
+      el: { id: newId(), type: "path", stroke: paint.color, strokeWidth: paint.stroke, points: [point] },
+      node: null
+    };
+    const node = renderLayoutElement(normalizeElement(paint.drawing.el), false);
+    board?.appendChild(node);
+    paint.drawing.node = node;
+    board?.setPointerCapture?.(event.pointerId);
+    return true;
+  }
+
+  if (paint.tool === "eraser") {
+    event.preventDefault();
+    paint.drawing = { mode: "eraser", pointerId: event.pointerId, before: snapshotElements(), changed: false };
+    eraseAt(point);
+    board?.setPointerCapture?.(event.pointerId);
+    return true;
+  }
+  return false;
+}
+
+function onPaintPointerMove(event) {
+  const st = paint.drawing;
+  if (!st || event.pointerId !== st.pointerId) return;
+  const point = boardPoint(event);
+  if (!point) return;
+  event.preventDefault();
+  if (st.mode === "brush") {
+    const last = st.el.points[st.el.points.length - 1];
+    if (Math.hypot(point[0] - last[0], point[1] - last[1]) < 1.5) return;
+    st.el.points.push(point);
+    const fresh = renderLayoutElement(normalizeElement(st.el), false);
+    st.node?.replaceWith(fresh);
+    st.node = fresh;
+  } else if (st.mode === "eraser") {
+    eraseAt(point);
+  }
+}
+
+function onPaintPointerUp(event) {
+  const st = paint.drawing;
+  if (!st || event.pointerId !== st.pointerId) return;
+  paint.drawing = null;
+  if (st.mode === "brush") {
+    const el = normalizeElement(st.el);
+    st.node?.remove();
+    if (!el) return;
+    layoutElements.push(el);
+    pushPast(st.before);
+    renderLayout();
+    saveLayoutDraft();
+  } else if (st.mode === "eraser" && st.changed) {
+    pushPast(st.before);
+    saveLayoutDraft();
+  }
+}
+
+function focusTextElement(id) {
+  requestAnimationFrame(() => {
+    const field = document.querySelector(`#layoutBoard .layout-el[data-id="${id}"] .layout-text`);
+    if (!field) return;
+    field.readOnly = false;
+    field.focus();
+  });
+}
+
+function toggleMetaDrawer(which) {
+  const pairs = { author: ["drawerAuthor", "btnToggleAuthor"], schedule: ["drawerSchedule", "btnToggleSchedule"] };
+  Object.entries(pairs).forEach(([key, [drawerId, btnId]]) => {
+    const drawer = document.getElementById(drawerId);
+    const btn = document.getElementById(btnId);
+    if (!drawer || !btn) return;
+    const open = key === which ? drawer.hidden : false;
+    drawer.hidden = !open;
+    btn.setAttribute("aria-expanded", open ? "true" : "false");
+  });
+  if (which === "author" && !document.getElementById("drawerAuthor")?.hidden) {
+    document.getElementById("designAuthor")?.focus();
+  }
+}
+
+function initPaint() {
+  fillFontSelect(document.getElementById("paintFontSelect"), paint.fontId);
+
+  document.getElementById("paintToolGroup")?.addEventListener("click", (event) => {
+    const toolBtn = event.target.closest("[data-paint-tool]");
+    if (toolBtn) { setPaintTool(toolBtn.dataset.paintTool); return; }
+    const popBtn = event.target.closest("[data-pop]");
+    if (popBtn) togglePaintPop(popBtn.dataset.pop);
+  });
+
+  // 形狀、貼圖、模板選完後自動收起小浮層，並回到選取工具方便拖曳
+  ["pop-shapes", "pop-stickers"].forEach((id) => {
+    document.getElementById(id)?.addEventListener("click", (event) => {
+      const btn = event.target.closest("button");
+      if (!btn) return;
+      if (btn.id === "btnLayerUp" || btn.id === "btnLayerDown") return;
+      setPaintTool("select");
+    });
+  });
+  document.getElementById("layoutTemplates")?.addEventListener("click", (event) => {
+    const btn = event.target.closest("[data-template]");
+    if (!btn) return;
+    applyTemplate(btn.dataset.template);
+    setPaintTool("select");
+  });
+
+  document.getElementById("paintFontSelect")?.addEventListener("change", (event) => {
+    paint.fontId = event.target.value;
+    applyPaintToSelection("font");
+    syncPaintProps();
+  });
+  document.getElementById("btnSizeDec")?.addEventListener("click", () => setPaintSize(paint.size - 4));
+  document.getElementById("btnSizeInc")?.addEventListener("click", () => setPaintSize(paint.size + 4));
+  document.getElementById("paintSizeInput")?.addEventListener("change", (event) => setPaintSize(event.target.value));
+  document.getElementById("btnPaintBold")?.addEventListener("click", () => {
+    paint.bold = !paint.bold;
+    applyPaintToSelection("bold");
+    syncPaintProps();
+  });
+  document.getElementById("btnPaintAlign")?.addEventListener("click", () => {
+    paint.align = ALIGN_CYCLE[(ALIGN_CYCLE.indexOf(paint.align) + 1) % ALIGN_CYCLE.length];
+    applyPaintToSelection("align");
+    syncPaintProps();
+  });
+  document.getElementById("paintStrokeDots")?.addEventListener("click", (event) => {
+    const btn = event.target.closest(".stroke-dot-btn");
+    if (!btn) return;
+    paint.stroke = Number(btn.dataset.width) || 6;
+    applyPaintToSelection("stroke");
+    syncPaintProps();
+  });
+  document.getElementById("paintPalette")?.addEventListener("click", (event) => {
+    const btn = event.target.closest(".swatch-btn");
+    if (!btn) return;
+    paint.color = btn.dataset.color;
+    applyPaintToSelection("color");
+    syncPaintProps();
+  });
+
+  document.getElementById("btnToggleAuthor")?.addEventListener("click", () => toggleMetaDrawer("author"));
+  document.getElementById("btnToggleSchedule")?.addEventListener("click", () => toggleMetaDrawer("schedule"));
+
+  document.addEventListener("pointermove", onPaintPointerMove, { passive: false });
+  document.addEventListener("pointerup", onPaintPointerUp);
+  document.addEventListener("pointercancel", onPaintPointerUp);
+
+  setPaintTool("select");
+  syncPaintProps();
+}
+
 function bindEvents() {
   document.querySelectorAll(".nav-tab-item").forEach((button) => {
     button.addEventListener("click", () => showTab(button.dataset.tab));
@@ -3649,7 +4055,7 @@ function bindEvents() {
       preview.textContent = val ? `— ${val}` : "";
     }
     const label = document.getElementById("toolLabelAuthor");
-    if (label) label.textContent = val ? `署名 ${val}` : "署名";
+    if (label) label.textContent = val ? `✍ ${val}` : "✍ 署名";
   });
   document.querySelectorAll("#inkPicker .ink-choice").forEach((button) => {
     button.addEventListener("click", () => {
@@ -3751,6 +4157,7 @@ function boot() {
   syncWeekdayButtons();
   buildIconPicker();
   initLayoutEditor();
+  initPaint();
   syncFontControls();
   syncInkControls();
   syncSizeControls();

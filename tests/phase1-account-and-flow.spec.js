@@ -1,5 +1,6 @@
 const { test, expect } = require("@playwright/test");
 const fs = require("fs");
+const { writeOnCanvas, chooseDelivery } = require("./helpers");
 
 async function skipSplash(page) {
   await page.locator("#btnSkipSplash").click({ timeout: 1000 }).catch(() => {});
@@ -40,10 +41,9 @@ async function connectWifi(page, ssid = "客廳網路") {
 }
 
 async function sendBody(page, text) {
-  await page.getByRole("button", { name: "留言卡" }).click();
-  await page.locator("#deliveryModeSelector button[data-delivery='now']").click();
-  await page.locator("#designBody").fill(text);
-  await page.locator("#btnSendDesign").click();
+  await writeOnCanvas(page, text);
+  await chooseDelivery(page, "now");
+  await page.locator("#btnSendBottom").click();
   await expect(page.locator("#appNotice")).toHaveText("已記在這台裝置。紙面要等按讀取才會更新。");
 }
 
@@ -88,7 +88,7 @@ test("開場約 2.2 秒後結束，只出現在手機，未登入時進入註冊
   expect(timing).toBeLessThanOrEqual(2500);
   await expect(page.locator("#registerForm")).toBeVisible();
   await expect(page.locator("#registerWifiSsid")).toBeVisible();
-  await expect(page.locator("#btnSendDesign")).toBeHidden();
+  await expect(page.locator("#btnSendBottom")).toBeHidden();
   await expect(page.locator("#epaperContent")).toHaveText("");
 });
 
@@ -151,7 +151,7 @@ test("未登入時不能使用留言卡與已發送，讀取也不會帶出資�
   });
   await page.goto("/index.html", { waitUntil: "domcontentloaded" });
   await skipSplash(page);
-  await expect(page.locator("#btnSendDesign")).toBeHidden();
+  await expect(page.locator("#btnSendBottom")).toBeHidden();
   await expect(page.locator("#sentList")).toBeHidden();
   await expect(page.locator("#epaperContent")).toHaveText("");
   await expect(page.locator(".device-shell")).toBeVisible();
@@ -177,9 +177,8 @@ test("註冊、登出、再登入，以及兩個家庭的資料分開", async ({
   await expect(page.locator("#epaperContent")).toContainText("甲的話");
 
   // 透過留言卡建立排程
-  await page.getByRole("button", { name: "留言卡" }).click();
-  await page.locator("#designBody").fill("甲的排程");
-  await page.locator("#deliveryModeSelector button[data-delivery='repeat']").click();
+  await writeOnCanvas(page, "甲的排程");
+  await chooseDelivery(page, "repeat");
   await page.locator("#scheduleRepeatTime").fill("23:10");
   await page.locator("#btnSendBottom").click();
 
@@ -408,9 +407,8 @@ test("排程先停在已排程，到點寫入訊息後才變成已發送", async
       hm: `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`
     };
   });
-  await page.getByRole("button", { name: "留言卡" }).click();
-  await page.locator("#designBody").fill("到點的話");
-  await page.locator("#deliveryModeSelector button[data-delivery='repeat']").click();
+  await writeOnCanvas(page, "到點的話");
+  await chooseDelivery(page, "repeat");
   await page.locator("#repeatCycleSelector button[data-repeat='daily']").click();
   await page.locator("#scheduleRepeatTime").fill(slot.hm);
   await page.locator("#btnSendBottom").click();
