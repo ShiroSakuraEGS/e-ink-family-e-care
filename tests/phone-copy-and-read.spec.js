@@ -1,11 +1,10 @@
 const { test, expect } = require("@playwright/test");
 const fs = require("fs");
 
-test("頁面不再出現家屬，讀取成功後提示改為客廳已讀取", async ({ page }) => {
+test("頁面不再出現禁用詞，註冊連上 Wi-Fi 後送出留言卡並讀取成功", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/index.html");
-  const skip = page.getByRole("button", { name: "略過" });
-  if (await skip.isVisible()) await skip.click();
+  await page.locator("#btnSkipSplash").click({ timeout: 1000 }).catch(() => {});
   await expect(page.locator("#appSplash")).toHaveClass(/is-gone/);
 
   await expect(page.locator("#app-heading")).toHaveText("手機這一側");
@@ -18,16 +17,16 @@ test("頁面不再出現家屬，讀取成功後提示改為客廳已讀取", as
   await expect(page).toHaveTitle(/E-CARE/);
   expect(await page.title()).not.toMatch(/家屬|Family/);
 
+  // 第一次進入直接註冊並連上 Wi-Fi
   await page.locator("#registerName").fill("文案檢查");
-  await page.getByRole("button", { name: "建立這個家庭" }).click();
+  await page.locator("#registerWifiSsid").fill("客廳網路");
+  await page.locator("#registerWifiPass").fill("secret-pass");
+  await page.locator("#btnRegisterWithWifi").click();
   await expect(page.locator("#authGate")).toBeHidden();
+  await expect(page.locator("#appConnText")).toHaveText("已連上 客廳網路");
 
-  await page.getByRole("button", { name: "設定" }).click();
-  await page.locator("#cfgWifiSsid").fill("客廳網路");
-  await page.getByRole("button", { name: "模擬貼近寫入" }).click();
-  await expect(page.locator("#appNotice")).toContainText("已寫入");
-
-  await page.getByRole("button", { name: "關懷卡" }).click();
+  // 於留言卡送出一句話
+  await page.getByRole("button", { name: "留言卡" }).click();
   await page.locator("#designBody").fill("今天記得喝水");
   await page.locator("#btnSendDesign").click();
   await expect(page.locator("#appNotice")).toHaveText("已記在這台裝置。紙面要等按讀取才會更新。");

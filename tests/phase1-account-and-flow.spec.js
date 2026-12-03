@@ -2,8 +2,7 @@ const { test, expect } = require("@playwright/test");
 const fs = require("fs");
 
 async function skipSplash(page) {
-  const skip = page.getByRole("button", { name: "略過" });
-  if (await skip.isVisible()) await skip.click();
+  await page.locator("#btnSkipSplash").click({ timeout: 1000 }).catch(() => {});
   await expect(page.locator("#appSplash")).toHaveClass(/is-gone/);
 }
 
@@ -14,31 +13,35 @@ async function openLoggedOut(page) {
   await expect(page.locator("#authGate")).toBeVisible();
 }
 
+// 註冊家庭（預設先略過 Wi-Fi，測試離線與後續右上角連線流程）
 async function register(page, name) {
-  await page.getByRole("tab", { name: "註冊" }).click();
+  await page.locator("#btnShowRegister").click();
   await page.locator("#registerName").fill(name);
-  await page.getByRole("button", { name: "建立這個家庭" }).click();
+  await page.locator("#btnRegisterSkipWifi").click();
   await expect(page.locator("#authGate")).toBeHidden();
   await expect(page.locator("#roomTitle")).toHaveText(name);
 }
 
 async function logout(page) {
-  await page.getByRole("button", { name: "設定" }).click();
+  await page.getByRole("button", { name: "設定", exact: true }).click();
   await page.getByRole("button", { name: "登出" }).click();
   await expect(page.locator("#authGate")).toBeVisible();
   await expect(page.locator("#epaperContent")).toHaveText("");
 }
 
-async function connectWifi(page) {
-  await page.getByRole("button", { name: "設定" }).click();
-  await page.locator("#cfgWifiSsid").fill("客廳網路");
-  await page.locator("#cfgWifiPass").fill("do-not-store-this");
-  await page.getByRole("button", { name: "模擬貼近寫入" }).click();
+// 透過右上角 Wi-Fi 設定按鈕快速連線
+async function connectWifi(page, ssid = "客廳網路") {
+  await page.locator("#appConnStatus").click();
+  await expect(page.locator("#wifiPopover")).toBeVisible();
+  await page.locator("#quickWifiSsid").fill(ssid);
+  await page.locator("#quickWifiPass").fill("do-not-store-this");
+  await page.locator("#btnQuickWifiConnect").click();
   await expect(page.locator("#appNotice")).toContainText("已寫入");
 }
 
 async function sendBody(page, text) {
-  await page.getByRole("button", { name: "關懷卡" }).click();
+  await page.getByRole("button", { name: "留言卡" }).click();
+  await page.locator("#deliveryModeSelector button[data-delivery='now']").click();
   await page.locator("#designBody").fill(text);
   await page.locator("#btnSendDesign").click();
   await expect(page.locator("#appNotice")).toHaveText("已記在這台裝置。紙面要等按讀取才會更新。");
@@ -68,7 +71,7 @@ async function storageDump(page) {
   });
 }
 
-test("開場約 2.2 秒後結束，只出現在手機，未登入時進入註冊", async ({ page }) => {
+test("開場約 2.2 秒後結束，只出現在手機，未登入時進入註冊＋連 Wi-Fi 頁", async ({ page }) => {
   await page.goto("/index.html", { waitUntil: "domcontentloaded" });
   const splash = page.locator("#appSplash");
   await expect(splash).toBeVisible();
@@ -84,6 +87,7 @@ test("開場約 2.2 秒後結束，只出現在手機，未登入時進入註冊
   expect(timing).toBeGreaterThanOrEqual(1900);
   expect(timing).toBeLessThanOrEqual(2500);
   await expect(page.locator("#registerForm")).toBeVisible();
+  await expect(page.locator("#registerWifiSsid")).toBeVisible();
   await expect(page.locator("#btnSendDesign")).toBeHidden();
   await expect(page.locator("#epaperContent")).toHaveText("");
 });
@@ -123,7 +127,7 @@ test("減少動態時開場沒有位移動畫，並在約 0.4 秒內結束", asy
   expect(timing).toBeLessThanOrEqual(800);
 });
 
-test("未登入時不能使用關懷卡、已發送與排程，讀取也不會帶出資料", async ({ page }) => {
+test("未登入時不能使用留言卡與已發送，讀取也不會帶出資料", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.addInitScript(() => {
     localStorage.setItem("ecare_aother1_messages_v1", JSON.stringify([{
@@ -149,7 +153,6 @@ test("未登入時不能使用關懷卡、已發送與排程，讀取也不會�
   await skipSplash(page);
   await expect(page.locator("#btnSendDesign")).toBeHidden();
   await expect(page.locator("#sentList")).toBeHidden();
-  await expect(page.locator("#scheduleForm")).toBeHidden();
   await expect(page.locator("#epaperContent")).toHaveText("");
   await expect(page.locator(".device-shell")).toBeVisible();
   await page.locator("#btnDeviceRead").click();
@@ -172,42 +175,46 @@ test("註冊、登出、再登入，以及兩個家庭的資料分開", async ({
   await connectWifi(page);
   await page.locator("#btnDeviceRead").click();
   await expect(page.locator("#epaperContent")).toContainText("甲的話");
-  await page.getByRole("button", { name: "排程" }).click();
-  await page.locator("#scheduleBody").fill("甲的排程");
-  await page.locator("#scheduleTime").fill("23:10");
-  await page.getByRole("button", { name: "建立排程" }).click();
+
+  // 透過留言卡建立排程
+  await page.getByRole("button", { name: "留言卡" }).click();
+  await page.locator("#designBody").fill("甲的排程");
+  await page.locator("#deliveryModeSelector button[data-delivery='repeat']").click();
+  await page.locator("#scheduleRepeatTime").fill("23:10");
+  await page.locator("#btnSendBottom").click();
+
   await openSent(page);
   await sentCard(page, "甲的話").getByRole("button", { name: "收入常用" }).click();
   await logout(page);
 
   await register(page, "李家");
   await expect(page.locator("#epaperContent")).not.toContainText("甲的話");
-  await expect(page.locator("#appConnStatus")).toHaveText("未連上 Wi-Fi");
+  await expect(page.locator("#appConnText")).toHaveText("未連上 Wi-Fi");
   await openSent(page);
   await expect(page.locator("#sentList")).not.toContainText("甲的話");
-  await page.getByRole("button", { name: "排程" }).click();
-  await expect(page.locator("#scheduleList")).not.toContainText("甲的排程");
+  await page.locator("#sentFilters button[data-folder='scheduled']").click();
+  await expect(page.locator("#sentList")).not.toContainText("甲的排程");
   await sendBody(page, "乙的話");
   await logout(page);
 
-  await page.getByRole("tab", { name: "登入" }).click();
+  await page.locator("#btnShowLogin").click();
   await page.locator("#loginName").fill("沒有這家");
   await page.getByRole("button", { name: "進入這個家庭" }).click();
   await expect(page.locator("#authNotice")).toHaveText("這個瀏覽器裡沒有這個家庭，請先註冊。");
   await page.getByRole("button", { name: "王家", exact: true }).click();
   await expect(page.locator("#roomTitle")).toHaveText("王家");
   await expect(page.locator("#epaperContent")).toContainText("甲的話");
-  await expect(page.locator("#appConnStatus")).toContainText("已連上");
+  await expect(page.locator("#appConnText")).toContainText("已連上");
   await openSent(page);
   await expect(page.locator("#sentList")).toContainText("甲的話");
   await expect(page.locator("#sentList")).not.toContainText("乙的話");
   await page.getByRole("button", { name: "常用", exact: true }).click();
   await expect(page.locator("#sentList")).toContainText("甲的話");
-  await page.getByRole("button", { name: "排程" }).click();
-  await expect(page.locator("#scheduleList")).toContainText("甲的排程");
+  await page.locator("#sentFilters button[data-folder='scheduled']").click();
+  await expect(page.locator("#sentList")).toContainText("甲的排程");
 
   await logout(page);
-  await page.getByRole("tab", { name: "登入" }).click();
+  await page.locator("#btnShowLogin").click();
   await page.getByRole("button", { name: "李家", exact: true }).click();
   await expect(page.locator("#epaperContent")).not.toContainText("甲的話");
   await openSent(page);
@@ -225,9 +232,9 @@ test("註冊、登出、再登入，以及兩個家庭的資料分開", async ({
   expect(dump.ecare_messages_v1).toBeUndefined();
 
   await logout(page);
-  await page.getByRole("tab", { name: "註冊" }).click();
+  await page.locator("#btnShowRegister").click();
   await page.locator("#registerName").fill("王家");
-  await page.getByRole("button", { name: "建立這個家庭" }).click();
+  await page.locator("#btnRegisterSkipWifi").click();
   await expect(page.locator("#authNotice")).toContainText("已經有這個家庭名稱");
 });
 
@@ -274,7 +281,7 @@ test("舊的不分帳號資料只會遷進第一個進入的家庭", async ({ pa
   await register(page, "第一家");
   await openSent(page);
   await expect(page.locator("#sentList")).toContainText("舊的一句話");
-  await page.getByRole("button", { name: "設定" }).click();
+  await page.getByRole("button", { name: "設定", exact: true }).click();
   await expect(page.locator("#migrationNote")).toHaveText("已把這個瀏覽器裡原先的本機訊息移到這個家庭。");
   let dump = await storageDump(page);
   expect(dump.ecare_messages_v1).toBeUndefined();
@@ -288,9 +295,9 @@ test("舊的不分帳號資料只會遷進第一個進入的家庭", async ({ pa
   await register(page, "第二家");
   await openSent(page);
   await expect(page.locator("#sentList")).not.toContainText("舊的一句話");
-  await page.getByRole("button", { name: "排程" }).click();
-  await expect(page.locator("#scheduleList")).not.toContainText("舊的排程");
-  await page.getByRole("button", { name: "設定" }).click();
+  await page.locator("#sentFilters button[data-folder='scheduled']").click();
+  await expect(page.locator("#sentList")).not.toContainText("舊的排程");
+  await page.getByRole("button", { name: "設定", exact: true }).click();
   await expect(page.locator("#migrationNote")).toBeHidden();
   dump = await storageDump(page);
   expect(dump.ecare_messages_v1).toBeUndefined();
@@ -374,8 +381,10 @@ test("未連線時不能從已顯示推進到已確定收到", async ({ page }) 
   await sendBody(page, "先上看看");
   await page.locator("#btnDeviceRead").click();
   await expectStage(page, "先上看看", "displayed");
-  await page.getByRole("button", { name: "設定" }).click();
-  await page.getByRole("button", { name: "中斷連線" }).click();
+
+  // 從右上角 Wi-Fi 面板直接中斷連線
+  await page.locator("#appConnStatus").click();
+  await page.locator("#btnQuickWifiDisconnect").click();
   await page.locator("#btnDeviceRead").click();
   await expect(page.locator("#appNotice")).toContainText("尚未連上 Wi-Fi");
   await expectStage(page, "先上看看", "displayed");
@@ -399,10 +408,13 @@ test("排程先停在已排程，到點寫入訊息後才變成已發送", async
       hm: `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`
     };
   });
-  await page.getByRole("button", { name: "排程" }).click();
-  await page.locator("#scheduleBody").fill("到點的話");
-  await page.locator("#scheduleTime").fill(slot.hm);
-  await page.getByRole("button", { name: "建立排程" }).click();
+  await page.getByRole("button", { name: "留言卡" }).click();
+  await page.locator("#designBody").fill("到點的話");
+  await page.locator("#deliveryModeSelector button[data-delivery='repeat']").click();
+  await page.locator("#repeatCycleSelector button[data-repeat='daily']").click();
+  await page.locator("#scheduleRepeatTime").fill(slot.hm);
+  await page.locator("#btnSendBottom").click();
+
   await openSent(page);
   const pending = page.locator("#sentList .is-scheduled", { hasText: "到點的話" });
   await expect(pending).toContainText("還沒送出，只是已排程");
@@ -422,7 +434,7 @@ test("清除全部家庭不會動到無關的本機資料", async ({ page }) => 
   await register(page, "暫時家");
   await sendBody(page, "即將清掉");
   await page.evaluate(() => localStorage.setItem("unrelated_keep", "yes"));
-  await page.getByRole("button", { name: "設定" }).click();
+  await page.getByRole("button", { name: "設定", exact: true }).click();
   page.on("dialog", (dialog) => dialog.accept());
   await page.getByRole("button", { name: "清除這個瀏覽器裡的全部家庭" }).click();
   await expect(page.locator("#authGate")).toBeVisible();
@@ -438,32 +450,4 @@ test("根目錄與 family-e-care 的頁面檔案一致", async () => {
     const copy = fs.readFileSync(`family-e-care/${name}`, "utf8");
     expect(copy).toBe(root);
   });
-});
-
-test("擷取開場、登入與已發送流程的手機畫面", async ({ page }) => {
-  const dir = "/opt/cursor/artifacts";
-  test.skip(!fs.existsSync(dir), "沒有產物目錄");
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("/index.html", { waitUntil: "domcontentloaded" });
-  await page.waitForTimeout(1500);
-  await page.locator(".phone-frame").screenshot({ path: `${dir}/phone-splash.png` });
-  await page.locator("#appSplash").evaluate((el) => {
-    el.classList.add("is-gone");
-  });
-  await page.emulateMedia({ reducedMotion: "reduce" });
-  await expect(page.locator("#authGate")).toBeVisible();
-  await register(page, "示範客廳");
-  await logout(page);
-  await page.getByRole("tab", { name: "登入" }).click();
-  await expect(page.getByRole("button", { name: "示範客廳", exact: true })).toBeVisible();
-  await page.locator(".phone-frame").screenshot({ path: `${dir}/phone-login.png` });
-  await page.getByRole("button", { name: "示範客廳", exact: true }).click();
-  await connectWifi(page);
-  await sendBody(page, "記得喝水");
-  await page.locator("#btnDeviceRead").click();
-  await expect(page.locator("#appNotice")).toHaveText("客廳已讀取");
-  await openSent(page);
-  await expect(sentCard(page, "記得喝水").locator(".flow .is-current")).toHaveAttribute("data-step", "displayed");
-  await sentCard(page, "記得喝水").scrollIntoViewIfNeeded();
-  await page.locator(".phone-frame").screenshot({ path: `${dir}/phone-sent-flow.png` });
 });

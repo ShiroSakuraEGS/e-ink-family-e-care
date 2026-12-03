@@ -61,6 +61,19 @@
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 [hidden] { display: none !important; }
 
+/* 螢幕閱讀器專用輔助隱藏標籤 */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 body {
   font-family: var(--font-main);
   background: var(--bg-primary);
@@ -169,7 +182,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .swatch-row i:nth-child(3) { background: var(--paper-bg); }
 .swatch-row i:nth-child(4) { background: var(--eink-yellow); }
 
-.btn-glass, .btn-ghost, .btn-sm, .btn-tool-sync, .filter-chip, .font-chip, .ink-choice {
+.btn-glass, .btn-ghost, .btn-ghost-inline, .btn-sm, .btn-tool-sync, .filter-chip, .font-chip, .ink-choice {
   background: rgba(255, 255, 255, 0.06);
   border: 1px solid var(--border);
   color: #f3f4f6;
@@ -189,8 +202,11 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   padding: 10px 16px;
   font-weight: 800;
 }
+.btn-solid-primary:hover, .btn-tool-send:hover, .btn-action-send:hover {
+  background: #0284c7;
+}
 .btn-block { width: 100%; margin-top: 12px; }
-.btn-action-send { width: 100%; font-size: 16px; }
+.btn-action-send { width: 100%; font-size: 16px; margin-top: 14px; }
 
 .workspace {
   display: grid;
@@ -289,24 +305,214 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .di-title { color: #6ee7b7; font-weight: 800; font-size: 13px; }
 .di-desc { color: #e5e7eb; font-size: 12px; }
 
-.status-bar, .app-top-header, .mode-status-banner, .app-notice { padding: 8px 18px; }
+/* 手機頂部狀態列、左上角裝置切換器與右上角 Wi-Fi 設定鈕 */
+.status-bar, .app-top-header, .mode-status-banner, .app-notice { padding: 8px 16px; }
 .status-bar { display: flex; justify-content: space-between; font-size: 13px; font-weight: 700; }
-.app-top-header { display: flex; justify-content: space-between; gap: 8px; align-items: flex-start; }
-.app-room-info h2 { font-size: 20px; }
-.mode-status-banner { margin: 0 14px; background: #172033; border-radius: 14px; border: 1px solid var(--border); }
+.app-top-header {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  align-items: center;
+  padding-top: 4px;
+  padding-bottom: 10px;
+}
+.app-room-info {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+}
+.family-kicker {
+  font-size: 11px;
+  font-weight: 800;
+  color: #7dd3fc;
+  padding-left: 4px;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.device-select-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 6px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  background: rgba(12, 74, 110, 0.35);
+  color: #fff;
+  font-size: 16px;
+  font-weight: 800;
+  max-width: 205px;
+}
+.device-select-trigger:hover {
+  background: rgba(12, 74, 110, 0.55);
+  border-color: #38bdf8;
+}
+#activeDeviceLabel {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.trigger-caret {
+  font-size: 13px;
+  color: #7dd3fc;
+  flex: none;
+}
+
+.wifi-pill-btn {
+  min-height: 44px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  color: #fde68a;
+  max-width: 185px;
+  flex-shrink: 0;
+}
+.wifi-pill-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+.wifi-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #f59e0b;
+  flex: none;
+}
+.wifi-pill-btn.is-online {
+  color: #6ee7b7;
+  border-color: rgba(16, 185, 129, 0.5);
+  background: rgba(16, 185, 129, 0.12);
+}
+.wifi-pill-btn.is-online .wifi-dot {
+  background: var(--led-green);
+  box-shadow: 0 0 8px var(--led-green);
+}
+#appConnText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 頂部展開式設定／切換面板（多裝置與 Wi-Fi） */
+.header-popover {
+  margin: 0 14px 10px;
+  padding: 14px;
+  background: #172033;
+  border: 1px solid #38bdf8;
+  border-radius: 16px;
+  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.65);
+  max-height: 440px;
+  overflow-y: auto;
+  z-index: 25;
+}
+.popover-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.btn-popover-close {
+  min-height: 36px;
+  padding: 4px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.06);
+  font-size: 12px;
+  font-weight: 800;
+}
+.popover-status-line {
+  font-size: 13px;
+  color: #d1d5db;
+  margin-bottom: 8px;
+}
+.device-picker-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.device-option-btn {
+  width: 100%;
+  min-height: 48px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: #0f1722;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  font-weight: 800;
+}
+.device-option-btn.is-active {
+  border-color: #38bdf8;
+  background: #0c4a6e;
+}
+.device-option-meta {
+  font-size: 12px;
+  font-weight: 700;
+  color: #d1d5db;
+}
+.popover-subform {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.saved-wifi-box {
+  margin-bottom: 8px;
+}
+.popover-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 4px;
+}
+.popover-actions .btn-solid-primary { flex: 1.4; }
+.popover-actions .btn-ghost-inline { flex: 1; }
+
+.mode-status-banner {
+  margin: 0 14px;
+  background: #172033;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+}
+.banner-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+.btn-banner-wifi {
+  min-height: 40px;
+  padding: 6px 12px;
+  border-radius: 10px;
+  border: 1px solid #38bdf8;
+  background: #0c4a6e;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 800;
+  white-space: nowrap;
+}
 .mode-title { font-weight: 800; }
 .mode-detail { color: #d1d5db; font-size: 13px; }
 .app-notice { color: #fde68a; font-size: 14px; font-weight: 700; }
-.device-live-pill.is-online { color: #6ee7b7; border-color: rgba(16, 185, 129, 0.45); }
 
-.phone-scroll-body { flex: 1; overflow: auto; padding: 8px 14px 12px; }
+.phone-scroll-body { flex: 1; overflow: auto; padding: 8px 14px 14px; }
 .tab-content { display: none; }
 .tab-content.active { display: block; }
+
+/* 底部導覽列：3 欄（留言卡、已發送、設定） */
 .app-bottom-bar {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 4px;
-  padding: 8px 10px 6px;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  padding: 8px 12px 6px;
   background: rgba(15, 20, 28, 0.96);
   border-top: 1px solid var(--border);
 }
@@ -316,15 +522,25 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   background: transparent;
   color: #9ca3af;
   font-weight: 800;
+  font-size: 15px;
   border-radius: 12px;
 }
-.nav-tab-item.active { color: #fff; background: rgba(255, 255, 255, 0.06); }
+.nav-tab-item.active { color: #fff; background: rgba(255, 255, 255, 0.08); }
 .phone-home-indicator { height: 14px; }
 
+/* 註冊＋連 Wi-Fi 引導區 */
 .auth-gate { padding-bottom: 12px; }
 .auth-switch { display: flex; gap: 8px; margin-top: 12px; }
 .auth-switch .filter-chip { flex: 1; }
 .auth-switch .filter-chip[aria-selected="true"] { background: #0c4a6e; border-color: #38bdf8; color: #fff; }
+.onboarding-wifi-box {
+  margin-top: 14px;
+  padding: 12px;
+  border-radius: 12px;
+  background: rgba(15, 23, 34, 0.7);
+  border: 1px solid rgba(56, 189, 248, 0.25);
+}
+.onboarding-wifi-box .studio-label { margin-top: 0; }
 .known-families { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .family-chip {
   background: rgba(255, 255, 255, 0.06);
@@ -334,6 +550,10 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   min-height: 44px;
   padding: 8px 14px;
   font-weight: 800;
+}
+.family-chip.is-current-ssid {
+  border-color: rgba(16, 185, 129, 0.6);
+  color: #6ee7b7;
 }
 .family-name { font-size: 22px; font-weight: 800; margin: 4px 0 8px; }
 
@@ -489,15 +709,19 @@ textarea.layout-text:focus { user-select: text; }
   border-right: 3px solid var(--ink-black);
   border-bottom: 3px solid var(--ink-black);
 }
-.layout-tag {
+.layout-tag, .schedule-tag {
   display: inline-block;
-  margin: 0 0 6px;
+  margin: 0 6px 6px 0;
   padding: 2px 8px;
   border-radius: 999px;
   background: #0c4a6e;
   color: #fff;
   font-size: 12px;
   font-weight: 800;
+}
+.schedule-tag.is-paused {
+  background: #374151;
+  color: #d1d5db;
 }
 .sent-layout-preview {
   width: 100%;
@@ -531,6 +755,7 @@ textarea.layout-text:focus { user-select: text; }
   overflow: hidden;
   background: var(--paper-bg);
 }
+
 .studio-panel, .modern-card, .content-header-card {
   margin-top: 14px;
   background: var(--bg-elevated);
@@ -581,6 +806,89 @@ textarea.layout-text:focus { user-select: text; }
 }
 .icon-btn img { width: 100%; height: 100%; display: block; }
 .split-row label { flex: 1; min-width: 120px; }
+
+/* 留言卡：統一發送與週期排程區塊 */
+.editing-schedule-banner {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: rgba(12, 74, 110, 0.45);
+  border: 1px solid #38bdf8;
+}
+.delivery-timing-box {
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.delivery-mode-group {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  margin: 6px 0 8px;
+}
+.delivery-mode-group .filter-chip {
+  padding: 8px 6px;
+  font-size: 13px;
+}
+.delivery-subpanel {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(15, 23, 34, 0.65);
+  border: 1px solid var(--border);
+}
+.repeat-detail-box {
+  margin: 8px 0;
+}
+.weekday-picker {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 5px;
+}
+.weekday-chip {
+  min-height: 44px;
+  padding: 6px 0;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.06);
+  color: #f3f4f6;
+  font-weight: 800;
+  font-size: 14px;
+}
+.weekday-chip.active {
+  background: #0c4a6e;
+  border-color: #38bdf8;
+  color: #fff;
+}
+
+/* 設定頁裝置列表 */
+.settings-device-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 10px 0;
+}
+.settings-device-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #111827;
+  border: 1px solid var(--border);
+}
+.settings-device-row.is-active {
+  border-color: #38bdf8;
+}
+.rename-row {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
 
 .stat-card { background: var(--bg-elevated); border-radius: 12px; padding: 8px 2px; text-align: center; border: 1px solid var(--border); }
 .stat-val { display: block; font-size: 20px; font-weight: 800; }

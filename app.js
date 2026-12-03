@@ -1,4 +1,4 @@
-// E-CARE 網頁原型。收訊、紙面與本機紀錄都在瀏覽器裡模擬，沒有雲端。
+// E-CARE 網頁原型。收訊、紙面、多裝置與排程都在瀏覽器裡模擬，沒有雲端。
 
 const STORAGE_KEYS = {
   ACCOUNTS: "ecare_accounts_v1",
@@ -10,6 +10,9 @@ const STORAGE_KEYS = {
 };
 
 const POLL_INTERVAL_SECONDS = 180;
+const DEFAULT_DEVICE_NAME = "客廳電子紙";
+const WEEKDAY_NAMES = { 1: "一", 2: "二", 3: "三", 4: "四", 5: "五", 6: "六", 7: "日" };
+
 const PAPER = {
   black: "#111827",
   red: "#C62828",
@@ -61,33 +64,47 @@ const INK_LIST = [
   { color: PAPER.white, label: "紙白" }
 ];
 
+// 清除早期舊版前綴之用
 const LEGACY_PREFIX = ["fa", "mily_ecare_"].join("");
 
-function defaultDevice() {
+// 建立預設單台電子紙裝置資料結構（絕不包含密碼欄位）
+function defaultDevice(overrides = {}) {
   return {
-    wifiConnected: false,
-    wifiSsid: "",
-    lastDisplayedMessageId: null,
-    pendingMessageId: null,
-    alertedMessageId: null
+    deviceId: overrides.deviceId || newDeviceId(),
+    name: normalizeName(overrides.name) || DEFAULT_DEVICE_NAME,
+    wifiConnected: !!overrides.wifiConnected,
+    wifiSsid: typeof overrides.wifiSsid === "string" ? overrides.wifiSsid : "",
+    lastDisplayedMessageId: overrides.lastDisplayedMessageId || null,
+    pendingMessageId: overrides.pendingMessageId || null,
+    alertedMessageId: overrides.alertedMessageId || null
   };
 }
 
 let accounts = [];
 let session = null;
+let devices = [];
+let device = defaultDevice({ deviceId: "dev_default" });
+let savedWifiSsids = [];
 let messages = [];
 let schedules = [];
-let device = defaultDevice();
+
 let draft = {
   title: "",
   body: "",
   author: "",
   color: PAPER.black,
   fontId: "noto-sans",
-  fontSize: 26,
+  fontSize: 36,
   fontWeight: 400
 };
+
+// 留言卡編輯與發送時機狀態
 let cardMode = "quick";
+let deliveryMode = "now";        // "now" | "once" | "repeat"
+let repeatCycle = "daily";       // "daily" | "weekly" | "monthly"
+let selectedWeekdays = [1];      // 1(週一) ~ 7(週日)
+let editingScheduleId = null;    // 若正在修改排程則記錄其 id
+
 let layoutElements = [];
 let layoutPast = [];
 let layoutFuture = [];
@@ -103,6 +120,25 @@ let audioCtx = null;
 let iconImages = {};
 const devMode = new URLSearchParams(location.search).get("dev") === "1";
 
+// 計算台北時間與對應曆法資訊（星期幾、當月幾號、當月總天數）
+function enrichDateParts(dateStr, hm, stamp) {
+  const [yStr, mStr, dStr] = String(dateStr || "2026-01-01").split("-");
+  const y = Number(yStr) || 2026;
+  const m = Number(mStr) || 1;
+  const d = Number(dStr) || 1;
+  const utc = new Date(Date.UTC(y, m - 1, d));
+  const isoWeekday = utc.getUTCDay() === 0 ? 7 : utc.getUTCDay();
+  const lastDayOfMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  return {
+    date: dateStr,
+    hm,
+    stamp: stamp || `${dateStr}　${hm}`,
+    isoWeekday,
+    dayNum: d,
+    lastDayOfMonth
+  };
+}
+
 function taipeiParts(date = new Date()) {
   const fmt = new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Taipei",
@@ -115,10 +151,17 @@ function taipeiParts(date = new Date()) {
   });
   const map = {};
   fmt.formatToParts(date).forEach((part) => { map[part.type] = part.value; });
-  let hour = map.hour === "24" ? "00" : map.hour;
+  const hour = map.hour === "24" ? "00" : map.hour;
   const dateStr = `${map.year}-${map.month}-${map.day}`;
   const hm = `${hour}:${map.minute}`;
-  return { date: dateStr, hm, stamp: `${dateStr}　${hm}` };
+  return enrichDateParts(dateStr, hm, `${dateStr}　${hm}`);
+}
+
+function normalizeNowInput(raw) {
+  if (raw && raw.date && raw.hm) {
+    return enrichDateParts(raw.date, raw.hm, raw.stamp);
+  }
+  return taipeiParts();
 }
 
 function fontById(id) {
@@ -146,22 +189,31 @@ function storageKeys() {
   return keys;
 }
 
-function accountMessagesKey(accountId) { return `ecare_${accountId}_messages_v1`; }
-function accountSchedulesKey(accountId) { return `ecare_${accountId}_schedules_v1`; }
-function accountDeviceKey(accountId) { return `ecare_${accountId}_device_v1`; }
-function accountLayoutDraftKey(accountId) { return `ecare_${accountId}_layout_draft_v1`; }
-
-function sanitizeDevice(raw) {
-  const source = { ...defaultDevice(), ...(raw || {}) };
-  return {
-    wifiConnected: !!source.wifiConnected,
-    wifiSsid: typeof source.wifiSsid === "string" ? source.wifiSsid : "",
-    lastDisplayedMessageId: source.lastDisplayedMessageId || null,
-    pendingMessageId: source.pendingMessageId || null,
-    alertedMessageId: source.alertedMessageId || null
-  };
+function normalizeName(name) {
+  return String(name || "").replace(/\s+/g, " ").trim();
 }
 
+function newAccountId() {
+  return `a${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function newDeviceId() {
+  return `d_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+}
+
+function newId() {
+  return `m_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+// 各家庭本機儲存鍵值
+function accountMessagesKey(accountId) { return `ecare_${accountId}_messages_v1`; }
+function accountSchedulesKey(accountId) { return `ecare_${accountId}_schedules_v1`; }
+function accountDevicesKey(accountId) { return `ecare_${accountId}_devices_v1`; }
+function accountLegacySingleDeviceKey(accountId) { return `ecare_${accountId}_device_v1`; }
+function accountWifiListKey(accountId) { return `ecare_${accountId}_wifi_ssids_v1`; }
+function accountLayoutDraftKey(accountId) { return `ecare_${accountId}_layout_draft_v1`; }
+
+// 過濾並移除任何機密欄位，確保不落地儲存密碼
 function stripSecrets(item) {
   if (!item || typeof item !== "object") return item;
   delete item.password;
@@ -170,6 +222,54 @@ function stripSecrets(item) {
   delete item.wifiPass;
   delete item.secret;
   return item;
+}
+
+function sanitizeDevice(raw, fallbackName = DEFAULT_DEVICE_NAME) {
+  const cleaned = stripSecrets({ ...(raw || {}) });
+  return {
+    deviceId: String(cleaned.deviceId || newDeviceId()),
+    name: normalizeName(cleaned.name) || fallbackName,
+    wifiConnected: !!cleaned.wifiConnected,
+    wifiSsid: typeof cleaned.wifiSsid === "string" ? cleaned.wifiSsid : "",
+    lastDisplayedMessageId: cleaned.lastDisplayedMessageId || null,
+    pendingMessageId: cleaned.pendingMessageId || null,
+    alertedMessageId: cleaned.alertedMessageId || null
+  };
+}
+
+function sanitizeSchedule(raw, fallbackDeviceId) {
+  const cleaned = stripSecrets({ ...(raw || {}) });
+  const scheduleType = ["once", "daily", "weekly", "monthly"].includes(cleaned.scheduleType)
+    ? cleaned.scheduleType
+    : "daily";
+  const font = fontById(cleaned.fontId);
+  const weight = font.weights.includes(Number(cleaned.fontWeight)) ? Number(cleaned.fontWeight) : font.weights[0];
+  const kind = cleaned.kind === "layout" ? "layout" : "quick";
+  const layout = kind === "layout" && cleaned.layout ? exportLayout(cleaned.layout) : null;
+  const weekdays = Array.isArray(cleaned.weekdays)
+    ? cleaned.weekdays.map(Number).filter((d) => d >= 1 && d <= 7)
+    : [1];
+  return {
+    id: String(cleaned.id || newId()),
+    deviceId: String(cleaned.deviceId || fallbackDeviceId),
+    scheduleType,
+    runDate: typeof cleaned.runDate === "string" ? cleaned.runDate : "",
+    weekdays: weekdays.length ? [...new Set(weekdays)].sort((a, b) => a - b) : [1],
+    monthDay: clampNum(cleaned.monthDay || 1, 1, 31),
+    time: String(cleaned.time || "09:00"),
+    kind,
+    title: withoutEmoji(cleaned.title || "").trim(),
+    body: kind === "layout" ? layoutSummary(layout || { elements: [] }) : withoutEmoji(cleaned.body || "").trim(),
+    author: withoutEmoji(cleaned.author || "").trim(),
+    color: cleaned.color || PAPER.black,
+    fontId: font.id,
+    fontSize: Number(cleaned.fontSize) || 26,
+    fontWeight: weight,
+    layout,
+    enabled: cleaned.enabled !== false,
+    completed: !!cleaned.completed,
+    lastFiredDate: cleaned.lastFiredDate || null
+  };
 }
 
 function loadAccounts() {
@@ -195,7 +295,11 @@ function loadSession() {
     session = null;
     return;
   }
-  session = { accountId: String(parsed.accountId), loggedInAt: parsed.loggedInAt || new Date().toISOString() };
+  session = {
+    accountId: String(parsed.accountId),
+    activeDeviceId: parsed.activeDeviceId ? String(parsed.activeDeviceId) : null,
+    loggedInAt: parsed.loggedInAt || new Date().toISOString()
+  };
 }
 
 function saveSession() {
@@ -205,6 +309,7 @@ function saveSession() {
   }
   localStorage.setItem(STORAGE_KEYS.SESSION, JSON.stringify({
     accountId: session.accountId,
+    activeDeviceId: session.activeDeviceId || (device ? device.deviceId : null),
     loggedInAt: session.loggedInAt
   }));
 }
@@ -214,35 +319,106 @@ function currentAccount() {
   return accounts.find((item) => item.accountId === session.accountId) || null;
 }
 
+// 載入家庭帳號下的多台裝置、已知網路清單、留言與排程（自動向下相容舊單機結構）
 function loadAccountData() {
   if (!session) {
+    devices = [];
+    device = defaultDevice({ deviceId: "dev_default" });
+    savedWifiSsids = [];
     messages = [];
     schedules = [];
-    device = defaultDevice();
     return;
   }
-  const parsedMessages = parseJson(localStorage.getItem(accountMessagesKey(session.accountId)), []);
-  const parsedSchedules = parseJson(localStorage.getItem(accountSchedulesKey(session.accountId)), []);
-  messages = Array.isArray(parsedMessages) ? parsedMessages.map(stripSecrets) : [];
-  schedules = Array.isArray(parsedSchedules) ? parsedSchedules.map(stripSecrets) : [];
-  device = sanitizeDevice(parseJson(localStorage.getItem(accountDeviceKey(session.accountId)), {}));
+  const accountId = session.accountId;
+  const rawDevices = parseJson(localStorage.getItem(accountDevicesKey(accountId)), null);
+  if (Array.isArray(rawDevices) && rawDevices.length > 0) {
+    devices = rawDevices.map((d) => sanitizeDevice(d));
+  } else {
+    const legacySingle = parseJson(localStorage.getItem(accountLegacySingleDeviceKey(accountId)), null);
+    const initial = sanitizeDevice({ ...(legacySingle || {}), deviceId: "d_living", name: DEFAULT_DEVICE_NAME });
+    devices = [initial];
+    localStorage.setItem(accountDevicesKey(accountId), JSON.stringify(devices));
+  }
+  localStorage.removeItem(accountLegacySingleDeviceKey(accountId));
+
+  const targetDev = devices.find((d) => d.deviceId === session.activeDeviceId) || devices[0];
+  device = targetDev;
+  session.activeDeviceId = device.deviceId;
+  saveSession();
+
+  const rawSsids = parseJson(localStorage.getItem(accountWifiListKey(accountId)), []);
+  savedWifiSsids = Array.isArray(rawSsids)
+    ? [...new Set(rawSsids.map((s) => normalizeName(s)).filter(Boolean))]
+    : [];
+  devices.forEach((d) => {
+    if (d.wifiSsid && !savedWifiSsids.includes(d.wifiSsid)) savedWifiSsids.push(d.wifiSsid);
+  });
+
+  const primaryDeviceId = devices[0].deviceId;
+  const parsedMessages = parseJson(localStorage.getItem(accountMessagesKey(accountId)), []);
+  const parsedSchedules = parseJson(localStorage.getItem(accountSchedulesKey(accountId)), []);
+
+  let msgMigrated = false;
+  messages = Array.isArray(parsedMessages) ? parsedMessages.map((m) => {
+    const cleaned = stripSecrets({ ...m });
+    if (!cleaned.deviceId) {
+      cleaned.deviceId = primaryDeviceId;
+      msgMigrated = true;
+    }
+    return cleaned;
+  }) : [];
+
+  schedules = Array.isArray(parsedSchedules)
+    ? parsedSchedules.map((s) => sanitizeSchedule(s, primaryDeviceId))
+    : [];
+
+  if (msgMigrated) saveMessages();
+  saveSchedules();
+  saveWifiSsids();
 }
 
 function saveMessages() {
   if (!session) return;
-  localStorage.setItem(accountMessagesKey(session.accountId), JSON.stringify(messages));
-}
-function saveSchedules() {
-  if (!session) return;
-  localStorage.setItem(accountSchedulesKey(session.accountId), JSON.stringify(schedules));
-}
-function saveDevice() {
-  if (!session) return;
-  localStorage.setItem(accountDeviceKey(session.accountId), JSON.stringify(sanitizeDevice(device)));
+  localStorage.setItem(accountMessagesKey(session.accountId), JSON.stringify(messages.map(stripSecrets)));
 }
 
-function normalizeName(name) {
-  return String(name || "").replace(/\s+/g, " ").trim();
+function saveSchedules() {
+  if (!session) return;
+  localStorage.setItem(accountSchedulesKey(session.accountId), JSON.stringify(schedules.map((s) => stripSecrets({ ...s }))));
+}
+
+function saveDevices() {
+  if (!session) return;
+  const idx = devices.findIndex((d) => d.deviceId === device.deviceId);
+  if (idx >= 0) devices[idx] = sanitizeDevice(device, device.name);
+  localStorage.setItem(accountDevicesKey(session.accountId), JSON.stringify(devices.map((d) => sanitizeDevice(d, d.name))));
+}
+
+function saveDevice() {
+  saveDevices();
+}
+
+function saveWifiSsids() {
+  if (!session) return;
+  localStorage.setItem(accountWifiListKey(session.accountId), JSON.stringify(savedWifiSsids.slice(0, 8)));
+}
+
+function rememberWifiSsid(ssid) {
+  const clean = normalizeName(ssid);
+  if (!clean) return;
+  savedWifiSsids = [clean, ...savedWifiSsids.filter((item) => item !== clean)].slice(0, 8);
+  saveWifiSsids();
+}
+
+// 篩選目前選定裝置的留言與排程
+function activeMessages() {
+  if (!session) return [];
+  return messages.filter((item) => item.deviceId === device.deviceId);
+}
+
+function activeSchedules() {
+  if (!session) return [];
+  return schedules.filter((item) => item.deviceId === device.deviceId);
 }
 
 function findAccountByName(name) {
@@ -250,11 +426,8 @@ function findAccountByName(name) {
   return accounts.find((item) => normalizeName(item.name) === key) || null;
 }
 
-function newAccountId() {
-  return `a${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
-}
-
-function migrateLegacyInto(accountId) {
+// 將無帳號時期的舊版資料遷移進第一個註冊／登入的家庭首台裝置
+function migrateLegacyInto(accountId, targetDeviceId) {
   if (localStorage.getItem(STORAGE_KEYS.MIGRATED)) return false;
   const rawMessages = localStorage.getItem(STORAGE_KEYS.LEGACY_MESSAGES);
   const rawSchedules = localStorage.getItem(STORAGE_KEYS.LEGACY_SCHEDULES);
@@ -263,7 +436,9 @@ function migrateLegacyInto(accountId) {
 
   const messageKey = accountMessagesKey(accountId);
   const scheduleKey = accountSchedulesKey(accountId);
-  const deviceKey = accountDeviceKey(accountId);
+  const devicesKey = accountDevicesKey(accountId);
+  const currentDevs = parseJson(localStorage.getItem(devicesKey), []);
+  const firstDevId = targetDeviceId || (currentDevs[0] && currentDevs[0].deviceId) || "d_living";
 
   if (rawMessages != null) {
     const incoming = parseJson(rawMessages, []);
@@ -272,7 +447,9 @@ function migrateLegacyInto(accountId) {
     const seen = new Set(base.map((item) => item && item.id));
     if (Array.isArray(incoming)) {
       incoming.forEach((item) => {
-        if (item && item.id && !seen.has(item.id)) base.push(stripSecrets(item));
+        if (item && item.id && !seen.has(item.id)) {
+          base.push({ ...stripSecrets(item), deviceId: firstDevId });
+        }
       });
     }
     localStorage.setItem(messageKey, JSON.stringify(base));
@@ -285,17 +462,26 @@ function migrateLegacyInto(accountId) {
     const seen = new Set(base.map((item) => item && item.id));
     if (Array.isArray(incoming)) {
       incoming.forEach((item) => {
-        if (item && item.id && !seen.has(item.id)) base.push(stripSecrets(item));
+        if (item && item.id && !seen.has(item.id)) {
+          base.push(sanitizeSchedule(item, firstDevId));
+        }
       });
     }
     localStorage.setItem(scheduleKey, JSON.stringify(base));
   }
 
-  if (rawDevice != null) {
-    const existing = localStorage.getItem(deviceKey);
-    const current = existing ? sanitizeDevice(parseJson(existing, {})) : null;
-    const empty = !current || (!current.wifiConnected && !current.wifiSsid && !current.lastDisplayedMessageId);
-    if (empty) localStorage.setItem(deviceKey, JSON.stringify(sanitizeDevice(parseJson(rawDevice, {}))));
+  if (rawDevice != null && Array.isArray(currentDevs) && currentDevs.length > 0) {
+    const first = currentDevs[0];
+    const isFresh = !first.wifiConnected && !first.wifiSsid && !first.lastDisplayedMessageId;
+    if (isFresh) {
+      const migratedDev = sanitizeDevice({
+        ...parseJson(rawDevice, {}),
+        deviceId: first.deviceId,
+        name: first.name
+      }, first.name);
+      currentDevs[0] = migratedDev;
+      localStorage.setItem(devicesKey, JSON.stringify(currentDevs));
+    }
   }
 
   localStorage.removeItem(STORAGE_KEYS.LEGACY_MESSAGES);
@@ -305,16 +491,18 @@ function migrateLegacyInto(accountId) {
   return true;
 }
 
-function newId() {
-  return `m_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+function latestIncomingForDevice(dev) {
+  const list = messages.filter((item) => item.deviceId === dev.deviceId);
+  if (!list.length) return null;
+  const sorted = [...list].sort((a, b) => String(a.sentAt).localeCompare(String(b.sentAt)));
+  const latest = sorted[sorted.length - 1];
+  if (!latest || latest.id === dev.lastDisplayedMessageId) return null;
+  return latest;
 }
 
 function latestIncoming() {
-  if (!messages.length) return null;
-  const sorted = [...messages].sort((a, b) => String(a.sentAt).localeCompare(String(b.sentAt)));
-  const latest = sorted[sorted.length - 1];
-  if (!latest || latest.id === device.lastDisplayedMessageId) return null;
-  return latest;
+  if (!session) return null;
+  return latestIncomingForDevice(device);
 }
 
 function makeMessage(fields) {
@@ -324,6 +512,7 @@ function makeMessage(fields) {
   const layout = kind === "layout" ? exportLayout(fields.layout) : null;
   return {
     id: newId(),
+    deviceId: fields.deviceId || device.deviceId,
     kind,
     title: withoutEmoji(fields.title || "").trim(),
     body: kind === "layout" ? layoutSummary(layout) : withoutEmoji(fields.body || "").trim(),
@@ -483,15 +672,29 @@ function updateClock() {
   if (taipei) taipei.textContent = now.stamp;
 }
 
+// 更新頂部裝置名稱、Wi-Fi 膠囊與狀態橫幅
 function updateBanner() {
   const title = document.getElementById("modeBannerTitle");
   const detail = document.getElementById("modeBannerDetail");
   const pill = document.getElementById("appConnStatus");
+  const pillText = document.getElementById("appConnText");
+  const bannerWifiBtn = document.getElementById("btnBannerConnectWifi");
+  const activeDevLabel = document.getElementById("activeDeviceLabel");
+  const deviceHeading = document.getElementById("device-heading");
   const incoming = latestIncoming();
-  if (pill) {
-    pill.textContent = device.wifiConnected ? `已連上 ${device.wifiSsid}` : "未連上 Wi-Fi";
+
+  if (activeDevLabel) activeDevLabel.textContent = session ? device.name : DEFAULT_DEVICE_NAME;
+  if (deviceHeading) deviceHeading.textContent = session ? device.name : DEFAULT_DEVICE_NAME;
+
+  if (pill && pillText) {
+    pillText.textContent = device.wifiConnected ? `已連上 ${device.wifiSsid}` : "未連上 Wi-Fi";
     pill.classList.toggle("is-online", device.wifiConnected);
   }
+  if (bannerWifiBtn) {
+    bannerWifiBtn.hidden = !session || device.wifiConnected;
+  }
+  syncDeliveryButtonsText();
+
   if (!title || !detail) return;
   if (!session) {
     title.textContent = "請先進入一個家庭";
@@ -499,8 +702,8 @@ function updateBanner() {
     return;
   }
   if (!device.wifiConnected) {
-    title.textContent = "尚未連上 Wi-Fi";
-    detail.textContent = "連線之後，按裝置上的讀取才會更新紙面。";
+    title.textContent = `「${device.name}」尚未連上 Wi-Fi`;
+    detail.textContent = "點右上角 Wi-Fi 設定連線後，按裝置上的讀取才會更新紙面。";
     return;
   }
   if (incoming) {
@@ -508,19 +711,24 @@ function updateBanner() {
     detail.textContent = "按讀取會把新的一則更新到紙面，不會把先前那則標成已確定收到。";
     return;
   }
-  const current = messages.find((item) => item.id === device.lastDisplayedMessageId);
+  const current = activeMessages().find((item) => item.id === device.lastDisplayedMessageId);
   if (current && isDisplayed(current) && !current.confirmedAt) {
     title.textContent = "紙面已顯示這一則";
     detail.textContent = "沒有更新的訊息時，再按一次讀取即為已確定收到。紙面不會重刷。";
     return;
   }
   if (current && current.confirmedAt) {
-    title.textContent = "客廳已確定收到";
+    title.textContent = `${deviceReadPrefix()}已確定收到`;
     detail.textContent = "紙面維持這一則。";
     return;
   }
   title.textContent = "Wi-Fi 已連上";
   detail.textContent = "目前沒有待讀的新訊息。";
+}
+
+function deviceReadPrefix() {
+  if (!device || device.name === DEFAULT_DEVICE_NAME || device.name === "客廳裝置") return "客廳";
+  return device.name;
 }
 
 function appendRich(parent, body) {
@@ -547,7 +755,8 @@ function paintPaper(message) {
     return;
   }
   if (message.kind === "layout" && message.layout) {
-    host.appendChild(buildLayoutSheet(message.layout, taipeiParts(new Date(message.sentAt)).stamp));
+    const sheet = buildLayoutSheet(message.layout, taipeiParts(new Date(message.sentAt)).stamp, message.author);
+    host.appendChild(sheet);
     if (screen) screen.setAttribute("aria-label", "電子紙顯示發送時間與排版");
     return;
   }
@@ -563,7 +772,7 @@ function paintPaper(message) {
   body.className = "epd-body";
   if (look.band) body.classList.add("has-band");
   body.style.color = look.text;
-  body.style.setProperty("--body-px", String(message.fontSize || 26));
+  body.style.setProperty("--body-px", String(message.fontSize || 36));
   const font = fontById(message.fontId);
   body.style.fontFamily = font.css;
   body.style.fontWeight = String(message.fontWeight || 400);
@@ -572,9 +781,15 @@ function paintPaper(message) {
   appendRich(inner, message.body);
   body.appendChild(inner);
   sheet.append(time, body);
+  if (message.author) {
+    const authorEl = document.createElement("div");
+    authorEl.className = "epd-author";
+    authorEl.textContent = `— ${message.author}`;
+    sheet.appendChild(authorEl);
+  }
   host.appendChild(sheet);
   if (screen) screen.setAttribute("aria-label", "電子紙顯示發送時間與訊息");
-  requestAnimationFrame(() => fitBody(body, message.fontSize || 26));
+  requestAnimationFrame(() => fitBody(body, message.fontSize || 36));
 }
 
 function fitBody(bodyEl, chosen) {
@@ -649,10 +864,32 @@ function runBackgroundCheck(options = {}) {
   device.pendingMessageId = incoming.id;
   device.alertedMessageId = incoming.id;
   setLed(true);
-  saveDevice();
   playMelody();
-  if (result) result.textContent = "發現新訊息，已亮燈並響一聲";
-  logSim("背景檢查發現新訊息。紙面先不更新。");
+
+  // 檢查上一則顯示在紙上的訊息是否已經讀過（或目前紙面空白）
+  const prevMsg = device.lastDisplayedMessageId
+    ? activeMessages().find((item) => item.id === device.lastDisplayedMessageId)
+    : null;
+  const canAutoDisplay = !prevMsg || !!prevMsg.confirmedAt;
+
+  if (canAutoDisplay) {
+    const now = new Date().toISOString();
+    incoming.readAt = now;
+    incoming.displayedAt = now;
+    device.lastDisplayedMessageId = incoming.id;
+    saveMessages();
+    saveDevice();
+    refreshPaper(incoming);
+    renderSent();
+    if (result) result.textContent = "上一則已讀，已自動顯示新訊息並亮燈響聲";
+    logSim("背景檢查：上一則已讀，板子醒來直接顯示新訊息並亮燈響聲。");
+    updateBanner();
+    return "auto-displayed";
+  }
+
+  saveDevice();
+  if (result) result.textContent = "上一則未讀，已亮燈並響一聲（不直接換紙）";
+  logSim("背景檢查發現新訊息：上一則尚未讀過，先亮燈響聲，紙面先不更新。");
   updateBanner();
   return "alert";
 }
@@ -671,6 +908,7 @@ function pressRead() {
     logSim("讀取失敗：未連上 Wi-Fi。");
     return "offline";
   }
+  const prefix = deviceReadPrefix();
   const incoming = latestIncoming();
   if (incoming) {
     const now = new Date().toISOString();
@@ -685,21 +923,21 @@ function pressRead() {
     refreshPaper(incoming);
     renderSent();
     updateBanner();
-    openIsland("客廳已讀取", `${taipeiParts().hm} 紙面已換成新的一則`);
-    notify("客廳已讀取");
+    openIsland(`${prefix}已讀取`, `${taipeiParts().hm} 紙面已換成新的一則`);
+    notify(`${prefix}已讀取`);
     logSim("讀取：紙面已更新，沒有再播放通知旋律。");
     return "updated";
   }
   clearAlertState();
-  const current = messages.find((item) => item.id === device.lastDisplayedMessageId);
+  const current = activeMessages().find((item) => item.id === device.lastDisplayedMessageId);
   if (current && isDisplayed(current) && !current.confirmedAt) {
     current.confirmedAt = new Date().toISOString();
     if (!current.displayedAt) current.displayedAt = current.readAt || current.confirmedAt;
     saveMessages();
     renderSent();
     updateBanner();
-    openIsland("客廳已確定收到", "紙面維持這一則");
-    notify("客廳已確定收到");
+    openIsland(`${prefix}已確定收到`, "紙面維持這一則");
+    notify(`${prefix}已確定收到`);
     logSim("讀取：已確定收到，紙面沒有重刷。");
     return "confirmed";
   }
@@ -731,7 +969,7 @@ function sendFields(fields) {
       notify("請先放上文字或四色圖示，再送到客廳。");
       return null;
     }
-    const message = makeMessage({ ...fields, kind: "layout", layout });
+    const message = makeMessage({ ...fields, deviceId: fields.deviceId || device.deviceId, kind: "layout", layout });
     messages.push(message);
     saveMessages();
     renderSent();
@@ -740,7 +978,7 @@ function sendFields(fields) {
     logSim("已送出一張排版卡，紙面未更新。");
     return message;
   }
-  const message = makeMessage({ ...fields, kind: "quick" });
+  const message = makeMessage({ ...fields, deviceId: fields.deviceId || device.deviceId, kind: "quick" });
   if (!message.body) {
     notify("請先寫下要印在紙上的話。");
     return null;
@@ -755,13 +993,13 @@ function sendFields(fields) {
 }
 
 function resend(id) {
-  const source = messages.find((item) => item.id === id);
+  const source = activeMessages().find((item) => item.id === id);
   if (!source) return;
   if (source.kind === "layout" && source.layout) {
-    sendFields({ kind: "layout", title: source.title, layout: source.layout, origin: "quick" });
+    sendFields({ kind: "layout", title: source.title, author: source.author, layout: source.layout, origin: "quick", deviceId: device.deviceId });
     return;
   }
-  sendFields({ ...source, kind: "quick", origin: "quick", layout: null });
+  sendFields({ ...source, kind: "quick", origin: "quick", layout: null, deviceId: device.deviceId });
 }
 
 function buildFlow(steps, currentId) {
@@ -817,57 +1055,230 @@ function pendingFlow() {
   ], "scheduled");
 }
 
+// ============================================================================
+// 排程判斷與狀態說明（支援單次指定日期時間、每天、每週、每月）
+// ============================================================================
+
+function formatScheduleRule(item) {
+  if (item.scheduleType === "once") {
+    return `指定時間 · ${item.runDate || "未填日期"} ${item.time}`;
+  }
+  if (item.scheduleType === "weekly") {
+    const days = (item.weekdays || [1]).map((d) => `週${WEEKDAY_NAMES[d] || "一"}`).join("、");
+    return `每週（${days}）· ${item.time}`;
+  }
+  if (item.scheduleType === "monthly") {
+    return `每月 ${item.monthDay || 1} 日 · ${item.time}`;
+  }
+  return `每天 · ${item.time}`;
+}
+
+function isSchedulePending(item, rawNow = taipeiParts()) {
+  const now = normalizeNowInput(rawNow);
+  if (item.enabled === false) return false;
+  if (item.scheduleType === "once") {
+    if (item.completed) return false;
+    return item.lastFiredDate !== now.date;
+  }
+  if (item.scheduleType === "weekly") {
+    const todayMatch = (item.weekdays || []).includes(now.isoWeekday);
+    if (todayMatch && item.lastFiredDate === now.date) return false;
+    return true;
+  }
+  if (item.scheduleType === "monthly") {
+    const targetDay = Math.min(Number(item.monthDay) || 1, now.lastDayOfMonth);
+    if (now.dayNum === targetDay && item.lastFiredDate === now.date) return false;
+    return true;
+  }
+  return item.lastFiredDate !== now.date;
+}
+
 function pendingSchedules(now = taipeiParts()) {
-  return schedules.filter((item) => item.lastFiredDate !== now.date);
+  return activeSchedules().filter((item) => isSchedulePending(item, now));
+}
+
+function scheduleStatus(item, rawNow = taipeiParts()) {
+  const now = normalizeNowInput(rawNow);
+  if (item.enabled === false) return "已暫停排程";
+  if (item.scheduleType === "once") {
+    if (item.completed) return `已於 ${item.lastFiredDate || item.runDate} 送出完畢`;
+    if (item.runDate > now.date) return `將於 ${item.runDate} ${item.time} 送出`;
+    if (item.runDate === now.date && item.time > now.hm) return "今天到點會送出";
+    return "指定時間已過，可修改時間或立即送出";
+  }
+  if (item.scheduleType === "weekly") {
+    const todayHit = (item.weekdays || []).includes(now.isoWeekday);
+    if (todayHit && item.lastFiredDate === now.date) return "本週今日已送出，下個排定日繼續";
+    if (todayHit && item.time > now.hm) return "今天到點會送出";
+    return "依每週排定星期自動送出";
+  }
+  if (item.scheduleType === "monthly") {
+    const targetDay = Math.min(Number(item.monthDay) || 1, now.lastDayOfMonth);
+    if (now.dayNum === targetDay && item.lastFiredDate === now.date) return "本月已送出，下個月繼續";
+    if (now.dayNum === targetDay && item.time > now.hm) return "今天到點會送出";
+    return `每月 ${item.monthDay || 1} 日到點自動送出`;
+  }
+  if (item.lastFiredDate === now.date) return "今天已送出，明天繼續";
+  if (item.time > now.hm) return "今天到點會送出";
+  return "今天時間已過，明天到點才送";
+}
+
+function shouldScheduleFireAt(item, now) {
+  if (item.enabled === false || item.completed) return false;
+  if (item.time !== now.hm || item.lastFiredDate === now.date) return false;
+  if (item.scheduleType === "once") {
+    return item.runDate === now.date;
+  }
+  if (item.scheduleType === "weekly") {
+    return Array.isArray(item.weekdays) && item.weekdays.includes(now.isoWeekday);
+  }
+  if (item.scheduleType === "monthly") {
+    const targetDay = Math.min(Number(item.monthDay) || 1, now.lastDayOfMonth);
+    return now.dayNum === targetDay;
+  }
+  return true;
+}
+
+function checkSchedules(rawNow = taipeiParts()) {
+  if (!session) return;
+  const now = normalizeNowInput(rawNow);
+  let changed = false;
+  schedules.forEach((item) => {
+    if (shouldScheduleFireAt(item, now)) {
+      item.lastFiredDate = now.date;
+      if (item.scheduleType === "once") item.completed = true;
+      const message = makeMessage({ ...item, origin: "schedule", deviceId: item.deviceId });
+      if (message.body || (message.kind === "layout" && message.layout)) {
+        messages.push(message);
+        changed = true;
+      }
+    }
+  });
+  if (!changed) return;
+  saveSchedules();
+  saveMessages();
+  renderSent();
+  updateBanner();
+  logSim("排程到點，已產生一則待讀訊息。紙面未更新。");
 }
 
 const STAGE_LABEL = { sent: "已發送", displayed: "已顯示", confirmed: "已確定收到" };
 
+function buildScheduleCard(item, now) {
+  const card = document.createElement("article");
+  card.className = "sent-card is-scheduled";
+  card.dataset.scheduleId = item.id;
+
+  const isPending = isSchedulePending(item, now);
+  if (isPending) card.appendChild(pendingFlow());
+
+  const tagRow = document.createElement("div");
+  const ruleTag = document.createElement("span");
+  ruleTag.className = `schedule-tag ${item.enabled === false ? "is-paused" : ""}`;
+  ruleTag.textContent = formatScheduleRule(item);
+  tagRow.appendChild(ruleTag);
+
+  if (item.kind === "layout") {
+    const layoutBadge = document.createElement("span");
+    layoutBadge.className = "layout-tag";
+    layoutBadge.textContent = "排版卡";
+    tagRow.appendChild(layoutBadge);
+  }
+  card.appendChild(tagRow);
+
+  if (isPending) {
+    const note = document.createElement("p");
+    note.className = "flow-note";
+    note.textContent = "還沒送出，只是已排程";
+    card.appendChild(note);
+  }
+
+  const heading = document.createElement("h4");
+  heading.textContent = `${item.time} ${item.title || "未寫標題"}`;
+  card.appendChild(heading);
+
+  if (item.kind === "layout" && item.layout) {
+    const preview = document.createElement("div");
+    preview.className = "sent-layout-preview";
+    preview.appendChild(buildLayoutSheet(item.layout, formatScheduleRule(item)));
+    card.appendChild(preview);
+  }
+
+  const body = document.createElement("p");
+  appendRich(body, item.body);
+  card.appendChild(body);
+
+  const meta = document.createElement("p");
+  meta.className = "sent-meta";
+  meta.textContent = `${scheduleStatus(item, now)} · ${fontById(item.fontId).label}`;
+  card.appendChild(meta);
+
+  const actions = document.createElement("div");
+  actions.className = "sent-actions";
+  actions.appendChild(actionButton("修改排程", () => editScheduleInComposer(item.id)));
+  if (!item.completed) {
+    actions.appendChild(actionButton(item.enabled === false ? "啟用排程" : "暫停排程", () => toggleScheduleEnabled(item.id)));
+  }
+  actions.appendChild(actionButton("立即送出一次", () => fireScheduleOnceNow(item.id)));
+  actions.appendChild(actionButton("刪除排程", () => removeSchedule(item.id)));
+  card.appendChild(actions);
+
+  return card;
+}
+
 function renderSent() {
   const list = document.getElementById("sentList");
   const now = taipeiParts();
+  const devMessages = activeMessages();
+  const devSchedules = activeSchedules();
   const pending = pendingSchedules(now);
+
   const sent = document.getElementById("statSent");
   const scheduled = document.getElementById("statScheduled");
   const displayed = document.getElementById("statDisplayed");
   const confirmed = document.getElementById("statConfirmed");
   if (scheduled) scheduled.textContent = String(pending.length);
-  if (sent) sent.textContent = String(messages.filter((item) => !isDisplayed(item)).length);
-  if (displayed) displayed.textContent = String(messages.filter((item) => isDisplayed(item) && !item.confirmedAt).length);
-  if (confirmed) confirmed.textContent = String(messages.filter((item) => item.confirmedAt).length);
+  if (sent) sent.textContent = String(devMessages.filter((item) => !isDisplayed(item)).length);
+  if (displayed) displayed.textContent = String(devMessages.filter((item) => isDisplayed(item) && !item.confirmedAt).length);
+  if (confirmed) confirmed.textContent = String(devMessages.filter((item) => item.confirmedAt).length);
   if (!list) return;
   list.replaceChildren();
-  const visible = [...messages].sort((a, b) => String(b.sentAt).localeCompare(String(a.sentAt))).filter((item) => {
+
+  // 若選擇「已排程」資料夾，集中列出這台裝置的所有排程供檢視、修改與啟停
+  if (sentFilter === "scheduled") {
+    if (!devSchedules.length) {
+      const empty = document.createElement("p");
+      empty.className = "empty-note";
+      empty.textContent = "目前還沒有建立任何排程。可在「留言卡」下方選擇指定時間或固定排程。";
+      list.appendChild(empty);
+      return;
+    }
+    [...devSchedules].sort((a, b) => String(a.time).localeCompare(String(b.time))).forEach((item) => {
+      list.appendChild(buildScheduleCard(item, now));
+    });
+    return;
+  }
+
+  const visible = [...devMessages].sort((a, b) => String(b.sentAt).localeCompare(String(a.sentAt))).filter((item) => {
     if (sentFilter === "favorite") return item.folder === "favorite";
     if (sentFilter === "important") return item.folder === "important";
     return true;
   });
+
   if (sentFilter === "all") {
     [...pending].sort((a, b) => String(a.time).localeCompare(String(b.time))).forEach((item) => {
-      const card = document.createElement("article");
-      card.className = "sent-card is-scheduled";
-      card.dataset.scheduleId = item.id;
-      const note = document.createElement("p");
-      note.className = "flow-note";
-      note.textContent = "還沒送出，只是已排程";
-      const heading = document.createElement("h4");
-      heading.textContent = `${item.time} ${item.title || "未寫標題"}`;
-      const body = document.createElement("p");
-      body.textContent = item.body;
-      const meta = document.createElement("p");
-      meta.className = "sent-meta";
-      meta.textContent = `${scheduleStatus(item, now)} · 尚未寫成訊息`;
-      card.append(pendingFlow(), note, heading, body, meta);
-      list.appendChild(card);
+      list.appendChild(buildScheduleCard(item, now));
     });
   }
+
   if (!visible.length && (sentFilter !== "all" || !pending.length)) {
     const empty = document.createElement("p");
     empty.className = "empty-note";
-    empty.textContent = messages.length ? "這個資料夾還沒有訊息。" : "還沒有送出過的訊息。";
+    empty.textContent = devMessages.length ? "這個資料夾還沒有訊息。" : "還沒有送出過的訊息。";
     list.appendChild(empty);
     return;
   }
+
   visible.forEach((item) => {
     const card = document.createElement("article");
     card.className = "sent-card";
@@ -917,7 +1328,7 @@ function actionButton(label, onClick) {
 }
 
 function setFolder(id, folder) {
-  const item = messages.find((message) => message.id === id);
+  const item = activeMessages().find((message) => message.id === id);
   if (!item) return;
   item.folder = folder;
   saveMessages();
@@ -935,95 +1346,302 @@ function removeMessage(id) {
   updateBanner();
 }
 
-function scheduleStatus(item, now) {
-  if (item.lastFiredDate === now.date) return "今天已送出";
-  if (item.time > now.hm) return "今天到點會送出";
-  return "今天這個時間已過，明天到點才送";
-}
-
-function renderSchedule() {
-  const list = document.getElementById("scheduleList");
-  if (!list) return;
-  list.replaceChildren();
-  if (!schedules.length) {
-    const empty = document.createElement("p");
-    empty.className = "empty-note";
-    empty.textContent = "還沒有排程。";
-    list.appendChild(empty);
-    return;
-  }
-  const now = taipeiParts();
-  [...schedules].sort((a, b) => String(a.time).localeCompare(String(b.time))).forEach((item) => {
-    const card = document.createElement("article");
-    card.className = "schedule-card";
-    const heading = document.createElement("h4");
-    heading.textContent = `${item.time} ${item.title || "未寫標題"}`;
-    const body = document.createElement("p");
-    body.textContent = item.body;
-    const meta = document.createElement("p");
-    meta.className = "sent-meta";
-    meta.textContent = `${scheduleStatus(item, now)} · ${fontById(item.fontId).label}`;
-    const pending = item.lastFiredDate !== now.date;
-    if (pending) card.appendChild(pendingFlow());
-    const actions = document.createElement("div");
-    actions.className = "sent-actions";
-    actions.appendChild(actionButton("刪除排程", () => {
-      schedules = schedules.filter((entry) => entry.id !== item.id);
-      saveSchedules();
-      renderSchedule();
-    }));
-    if (pending) {
-      const note = document.createElement("p");
-      note.className = "flow-note";
-      note.textContent = "還沒送出，只是已排程";
-      card.append(note, heading, body, meta, actions);
-    } else {
-      card.append(heading, body, meta, actions);
-    }
-    list.appendChild(card);
-  });
-}
-
-function checkSchedules(now = taipeiParts()) {
-  if (!session) return;
-  let changed = false;
-  schedules.forEach((item) => {
-    if (item.time === now.hm && item.lastFiredDate !== now.date) {
-      item.lastFiredDate = now.date;
-      const message = makeMessage({ ...item, origin: "schedule" });
-      if (message.body) messages.push(message);
-      changed = true;
-    }
-  });
-  if (!changed) return;
+function toggleScheduleEnabled(id) {
+  const target = activeSchedules().find((item) => item.id === id);
+  if (!target) return;
+  target.enabled = target.enabled === false;
   saveSchedules();
-  saveMessages();
   renderSent();
-  renderSchedule();
-  updateBanner();
-  logSim("排程到點，已產生一則待讀訊息。紙面未更新。");
+  notify(target.enabled ? "排程已恢復啟用。" : "排程已暫停。");
+}
+
+function fireScheduleOnceNow(id) {
+  const target = activeSchedules().find((item) => item.id === id);
+  if (!target) return;
+  sendFields({ ...target, origin: "quick", deviceId: device.deviceId });
+}
+
+function removeSchedule(id) {
+  schedules = schedules.filter((entry) => entry.id !== id);
+  if (editingScheduleId === id) cancelScheduleEdit();
+  saveSchedules();
+  renderSent();
+  notify("排程已刪除。");
+}
+
+// 將已建立的排程載回「留言卡」統一編輯器修改
+function editScheduleInComposer(id) {
+  const target = activeSchedules().find((item) => item.id === id);
+  if (!target) return;
+  editingScheduleId = target.id;
+
+  document.getElementById("designTitle").value = target.title || "";
+  document.getElementById("designAuthor").value = target.author || "";
+
+  if (target.kind === "layout" && target.layout) {
+    const before = snapshotElements();
+    layoutElements = normalizeElements(target.layout.elements);
+    layoutSelectedId = null;
+    pushPast(before);
+    showCardMode("layout");
+  } else {
+    showCardMode("quick");
+    document.getElementById("designBody").value = target.body || "";
+    draft.body = target.body || "";
+    draft.fontId = target.fontId;
+    draft.fontSize = target.fontSize;
+    draft.fontWeight = target.fontWeight;
+    draft.color = target.color;
+    document.getElementById("fontFamily").value = target.fontId;
+    syncFontControls();
+    syncInkControls();
+    syncSizeControls();
+    drawPreview();
+  }
+
+  if (target.scheduleType === "once") {
+    setDeliveryMode("once");
+    document.getElementById("scheduleOnceDate").value = target.runDate || taipeiParts().date;
+    document.getElementById("scheduleOnceTime").value = target.time || "09:00";
+  } else {
+    setDeliveryMode("repeat");
+    setRepeatCycle(target.scheduleType);
+    selectedWeekdays = Array.isArray(target.weekdays) && target.weekdays.length ? [...target.weekdays] : [1];
+    syncWeekdayButtons();
+    const monthSelect = document.getElementById("repeatMonthDay");
+    if (monthSelect) monthSelect.value = String(target.monthDay || 1);
+    document.getElementById("scheduleRepeatTime").value = target.time || "09:00";
+  }
+
+  const banner = document.getElementById("editingScheduleBanner");
+  const desc = document.getElementById("editingScheduleDesc");
+  if (banner) banner.hidden = false;
+  if (desc) desc.textContent = formatScheduleRule(target);
+  syncDeliveryButtonsText();
+  showTab("tab-designer");
+  notify("已把排程載回留言卡，修改後點儲存即可更新。");
+}
+
+function cancelScheduleEdit() {
+  editingScheduleId = null;
+  const banner = document.getElementById("editingScheduleBanner");
+  if (banner) banner.hidden = true;
+  setDeliveryMode("now");
+  syncDeliveryButtonsText();
+}
+
+// ============================================================================
+// 留言卡統一發送／排程控制
+// ============================================================================
+
+function setDeliveryMode(mode) {
+  deliveryMode = ["now", "once", "repeat"].includes(mode) ? mode : "now";
+  document.querySelectorAll("#deliveryModeSelector button").forEach((btn) => {
+    const active = btn.dataset.delivery === deliveryMode;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-checked", active ? "true" : "false");
+  });
+  const nowPanel = document.getElementById("deliveryNowPanel");
+  const oncePanel = document.getElementById("deliveryOncePanel");
+  const repeatPanel = document.getElementById("deliveryRepeatPanel");
+  if (nowPanel) nowPanel.hidden = deliveryMode !== "now";
+  if (oncePanel) oncePanel.hidden = deliveryMode !== "once";
+  if (repeatPanel) repeatPanel.hidden = deliveryMode !== "repeat";
+
+  if (deliveryMode === "once") {
+    const dateInput = document.getElementById("scheduleOnceDate");
+    if (dateInput && !dateInput.value) dateInput.value = taipeiParts().date;
+  }
+  syncDeliveryButtonsText();
+}
+
+function setRepeatCycle(cycle) {
+  repeatCycle = ["daily", "weekly", "monthly"].includes(cycle) ? cycle : "daily";
+  document.querySelectorAll("#repeatCycleSelector button").forEach((btn) => {
+    const active = btn.dataset.repeat === repeatCycle;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-checked", active ? "true" : "false");
+  });
+  const weeklyBox = document.getElementById("repeatWeeklyBox");
+  const monthlyBox = document.getElementById("repeatMonthlyBox");
+  if (weeklyBox) weeklyBox.hidden = repeatCycle !== "weekly";
+  if (monthlyBox) monthlyBox.hidden = repeatCycle !== "monthly";
+  syncDeliveryButtonsText();
+}
+
+function syncWeekdayButtons() {
+  document.querySelectorAll("#weekdayPicker .weekday-chip").forEach((btn) => {
+    const day = Number(btn.dataset.day);
+    const active = selectedWeekdays.includes(day);
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-pressed", active ? "true" : "false");
+  });
+}
+
+function syncDeliveryButtonsText() {
+  const devName = session ? device.name : DEFAULT_DEVICE_NAME;
+  const topQuickBtn = document.getElementById("btnSendDesign");
+  const topLayoutBtn = document.getElementById("btnSendLayout");
+  const bottomBtn = document.getElementById("btnSendBottom");
+
+  let shortLabel = `送到${devName}`;
+  let fullLabel = `立即送到「${devName}」`;
+
+  if (editingScheduleId && deliveryMode !== "now") {
+    shortLabel = "儲存排程修改";
+    fullLabel = "儲存排程修改";
+  } else if (deliveryMode === "once") {
+    shortLabel = "預約指定時間";
+    fullLabel = `預約指定時間送到「${devName}」`;
+  } else if (deliveryMode === "repeat") {
+    shortLabel = "建立固定排程";
+    fullLabel = `建立固定排程（${devName}）`;
+  }
+
+  if (topQuickBtn) topQuickBtn.textContent = shortLabel;
+  if (topLayoutBtn) topLayoutBtn.textContent = shortLabel;
+  if (bottomBtn) bottomBtn.textContent = fullLabel;
 }
 
 function readDraftFromForm() {
-  draft.title = document.getElementById("designTitle").value;
-  draft.body = document.getElementById("designBody").value;
-  draft.author = document.getElementById("designAuthor").value;
+  draft.title = "";
+  draft.body = document.getElementById("designBody")?.value || "";
+  draft.author = document.getElementById("designAuthor")?.value || "";
 }
 
-function sendDraft() {
-  readDraftFromForm();
-  const cleaned = withoutEmoji(draft.body);
-  if (cleaned !== draft.body) {
-    draft.body = cleaned;
-    document.getElementById("designBody").value = cleaned;
-    notify("彩色符號不會印上紙，已拿掉。請改用四色圖示。");
+// 統一送出入口：同時處理文字留言／排版設計 × 立即發送／指定時間／固定排程
+function submitUnifiedCard() {
+  if (!session) {
+    notify("請先註冊或登入一個家庭。");
+    return;
   }
-  sendFields(draft);
-  drawPreview();
+  readDraftFromForm();
+  let payload;
+
+  if (cardMode === "layout") {
+    const layout = exportLayout({ elements: layoutElements });
+    if (!layoutHasContent(layout)) {
+      notify("請先放上文字或四色圖示，再送到客廳。");
+      return;
+    }
+    payload = {
+      kind: "layout",
+      title: withoutEmoji(draft.title).trim(),
+      body: layoutSummary(layout),
+      author: withoutEmoji(draft.author).trim(),
+      color: PAPER.black,
+      fontId: "noto-sans",
+      fontSize: 26,
+      fontWeight: 400,
+      layout
+    };
+  } else {
+    const cleaned = withoutEmoji(draft.body);
+    let strippedEmoji = false;
+    if (cleaned !== draft.body) {
+      draft.body = cleaned;
+      document.getElementById("designBody").value = cleaned;
+      strippedEmoji = true;
+    }
+    if (!cleaned.trim()) {
+      notify(strippedEmoji ? "彩色符號不會印上紙，已拿掉。請改用四色圖示。" : "請先寫下要印在紙上的話。");
+      drawPreview();
+      return;
+    }
+    payload = {
+      kind: "quick",
+      title: withoutEmoji(draft.title).trim(),
+      body: cleaned.trim(),
+      author: withoutEmoji(draft.author).trim(),
+      color: draft.color,
+      fontId: draft.fontId,
+      fontSize: draft.fontSize,
+      fontWeight: draft.fontWeight,
+      layout: null
+    };
+  }
+
+  // 1. 立即發送
+  if (deliveryMode === "now") {
+    if (editingScheduleId) cancelScheduleEdit();
+    sendFields({ ...payload, origin: "quick", deviceId: device.deviceId });
+    if (cardMode === "quick") drawPreview();
+    return;
+  }
+
+  // 2. 指定單次日期與時間
+  if (deliveryMode === "once") {
+    const runDate = document.getElementById("scheduleOnceDate")?.value || "";
+    const time = document.getElementById("scheduleOnceTime")?.value || "";
+    if (!runDate || !time) {
+      notify("請填寫指定的發送日期與時間。");
+      return;
+    }
+    upsertScheduleRecord({
+      ...payload,
+      scheduleType: "once",
+      runDate,
+      time,
+      weekdays: [1],
+      monthDay: 1
+    });
+    return;
+  }
+
+  // 3. 固定週期排程（每天／每週／每月）
+  const time = document.getElementById("scheduleRepeatTime")?.value || "";
+  if (!time) {
+    notify("請填寫固定排程的發送時間。");
+    return;
+  }
+  if (repeatCycle === "weekly" && !selectedWeekdays.length) {
+    notify("每週排程請至少選擇一個星期幾。");
+    return;
+  }
+  const monthDay = Number(document.getElementById("repeatMonthDay")?.value) || 1;
+  upsertScheduleRecord({
+    ...payload,
+    scheduleType: repeatCycle,
+    runDate: "",
+    time,
+    weekdays: [...selectedWeekdays].sort((a, b) => a - b),
+    monthDay
+  });
+}
+
+function upsertScheduleRecord(spec) {
+  const existingIndex = editingScheduleId
+    ? schedules.findIndex((item) => item.id === editingScheduleId && item.deviceId === device.deviceId)
+    : -1;
+
+  const record = sanitizeSchedule({
+    id: existingIndex >= 0 ? schedules[existingIndex].id : newId(),
+    deviceId: device.deviceId,
+    ...spec,
+    enabled: true,
+    completed: false,
+    lastFiredDate: null
+  }, device.deviceId);
+
+  if (existingIndex >= 0) {
+    schedules[existingIndex] = record;
+    cancelScheduleEdit();
+    saveSchedules();
+    renderSent();
+    checkSchedules();
+    notify(`已更新排程（${formatScheduleRule(record)}）。`);
+    return;
+  }
+
+  schedules.push(record);
+  saveSchedules();
+  renderSent();
+  checkSchedules();
+  notify(`排程已建立（${formatScheduleRule(record)}）。到點會送出，紙面仍要按讀取。`);
 }
 
 function loadPaperIntoDraft() {
-  const current = messages.find((item) => item.id === device.lastDisplayedMessageId);
+  const current = activeMessages().find((item) => item.id === device.lastDisplayedMessageId);
   if (!current) {
     notify("紙上還沒有訊息。");
     return;
@@ -1049,9 +1667,14 @@ function loadPaperIntoDraft() {
 }
 
 function syncSizeControls() {
-  document.querySelectorAll("#fontSizeSelector .font-chip").forEach((button) => {
-    button.classList.toggle("active", Number(button.dataset.size) === Number(draft.fontSize));
-  });
+  const size = clampNum(draft.fontSize || 36, 16, 140);
+  draft.fontSize = size;
+  const input = document.getElementById("fontSizeInput");
+  const range = document.getElementById("fontSizeRange");
+  const label = document.getElementById("toolLabelFont");
+  if (input) input.value = String(size);
+  if (range) range.value = String(size);
+  if (label) label.textContent = `字體 ${size}px`;
 }
 
 function syncInkControls() {
@@ -1106,19 +1729,17 @@ function fillFontSelect(select, selected) {
   select.value = selected || "noto-sans";
 }
 
-function fillWeightSelect(select, fontId) {
+function fillMonthDaySelect() {
+  const select = document.getElementById("repeatMonthDay");
   if (!select) return;
-  const font = fontById(fontId);
-  const previous = select.value;
   select.replaceChildren();
-  font.weights.forEach((weight) => {
-    const option = document.createElement("option");
-    option.value = String(weight);
-    option.textContent = font.weightLabels[weight];
-    select.appendChild(option);
-  });
-  select.value = font.weights.map(String).includes(previous) ? previous : String(font.weights[0]);
-  select.disabled = font.weights.length < 2;
+  for (let d = 1; d <= 31; d += 1) {
+    const opt = document.createElement("option");
+    opt.value = String(d);
+    opt.textContent = `每月 ${d} 日`;
+    select.appendChild(opt);
+  }
+  select.value = String(taipeiParts().dayNum);
 }
 
 function buildIconPicker() {
@@ -1264,16 +1885,24 @@ function paintPreviewCanvas() {
     });
     y += lineHeight;
   });
+  // 署名印在預覽右下角
+  const author = withoutEmoji(draft.author).trim();
+  if (author) {
+    ctx.fillStyle = PAPER.black;
+    ctx.font = `700 22px "Noto Sans TC", "Atkinson Hyperlegible", sans-serif`;
+    ctx.textAlign = "right";
+    ctx.fillText(`— ${author}`, canvas.width - 36, canvas.height - 46);
+  }
   ctx.textAlign = "left";
 }
 
 function resetComposer() {
-  ["designTitle", "designBody", "designAuthor", "scheduleTitle", "scheduleBody", "cfgWifiPass"].forEach((id) => {
+  ["designTitle", "designBody", "designAuthor", "scheduleOnceTime", "scheduleRepeatTime", "cfgWifiPass", "quickWifiPass"].forEach((id) => {
     const field = document.getElementById(id);
     if (field) field.value = "";
   });
-  const time = document.getElementById("scheduleTime");
-  if (time) time.value = "";
+  const onceDate = document.getElementById("scheduleOnceDate");
+  if (onceDate) onceDate.value = taipeiParts().date;
   draft.body = "";
   draft.title = "";
   draft.author = "";
@@ -1283,6 +1912,11 @@ function resetComposer() {
   draft.fontWeight = 400;
   const font = document.getElementById("fontFamily");
   if (font) font.value = "noto-sans";
+  selectedWeekdays = [taipeiParts().isoWeekday];
+  syncWeekdayButtons();
+  cancelScheduleEdit();
+  setDeliveryMode("now");
+  setRepeatCycle("daily");
   syncFontControls();
   syncInkControls();
   syncSizeControls();
@@ -1290,19 +1924,305 @@ function resetComposer() {
   drawPreview();
 }
 
+// ============================================================================
+// 多裝置管理與右上角 Wi-Fi 快速設定／切換面板
+// ============================================================================
+
+function closeHeaderPopovers() {
+  const devPop = document.getElementById("devicePopover");
+  const wifiPop = document.getElementById("wifiPopover");
+  const devBtn = document.getElementById("btnDeviceSwitcher");
+  const wifiBtn = document.getElementById("appConnStatus");
+  if (devPop) devPop.hidden = true;
+  if (wifiPop) wifiPop.hidden = true;
+  if (devBtn) devBtn.setAttribute("aria-expanded", "false");
+  if (wifiBtn) wifiBtn.setAttribute("aria-expanded", "false");
+}
+
+function toggleDevicePopover() {
+  if (!session) return;
+  const pop = document.getElementById("devicePopover");
+  const btn = document.getElementById("btnDeviceSwitcher");
+  if (!pop || !btn) return;
+  const opening = pop.hidden;
+  closeHeaderPopovers();
+  if (opening) {
+    renderDevicePickers();
+    pop.hidden = false;
+    btn.setAttribute("aria-expanded", "true");
+  }
+}
+
+function toggleWifiPopover(forceOpen) {
+  if (!session) return;
+  const pop = document.getElementById("wifiPopover");
+  const btn = document.getElementById("appConnStatus");
+  if (!pop || !btn) return;
+  const opening = typeof forceOpen === "boolean" ? forceOpen : pop.hidden;
+  closeHeaderPopovers();
+  if (opening) {
+    renderWifiPopover();
+    pop.hidden = false;
+    btn.setAttribute("aria-expanded", "true");
+  }
+}
+
+function renderDevicePickers() {
+  const pickerHost = document.getElementById("devicePickerList");
+  const settingsHost = document.getElementById("settingsDeviceList");
+  const renameInput = document.getElementById("renameDeviceInput");
+  if (renameInput) renameInput.value = session ? device.name : "";
+
+  if (pickerHost) {
+    pickerHost.replaceChildren();
+    devices.forEach((dev) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `device-option-btn ${dev.deviceId === device.deviceId ? "is-active" : ""}`;
+      btn.setAttribute("role", "option");
+      btn.setAttribute("aria-selected", dev.deviceId === device.deviceId ? "true" : "false");
+
+      const left = document.createElement("span");
+      left.textContent = dev.name;
+
+      const right = document.createElement("span");
+      right.className = "device-option-meta";
+      right.textContent = dev.wifiConnected ? `已連上 ${dev.wifiSsid}` : "未連上 Wi-Fi";
+
+      btn.append(left, right);
+      btn.addEventListener("click", () => selectDevice(dev.deviceId));
+      pickerHost.appendChild(btn);
+    });
+  }
+
+  if (settingsHost) {
+    settingsHost.replaceChildren();
+    devices.forEach((dev) => {
+      const row = document.createElement("div");
+      row.className = `settings-device-row ${dev.deviceId === device.deviceId ? "is-active" : ""}`;
+
+      const info = document.createElement("div");
+      const nameEl = document.createElement("strong");
+      nameEl.textContent = dev.name;
+      const statusEl = document.createElement("p");
+      statusEl.className = "label-hint";
+      statusEl.textContent = `${dev.deviceId === device.deviceId ? "目前操作中 · " : ""}${dev.wifiConnected ? `已連上 ${dev.wifiSsid}` : "未連上 Wi-Fi"}`;
+      info.append(nameEl, statusEl);
+
+      const act = document.createElement("div");
+      act.className = "sent-actions";
+      act.style.marginTop = "0";
+      if (dev.deviceId !== device.deviceId) {
+        act.appendChild(actionButton("切換操作", () => selectDevice(dev.deviceId)));
+      }
+      if (devices.length > 1) {
+        act.appendChild(actionButton("移除", () => removeDevice(dev.deviceId)));
+      }
+      row.append(info, act);
+      settingsHost.appendChild(row);
+    });
+  }
+}
+
+function selectDevice(targetId) {
+  if (!session) return;
+  const found = devices.find((d) => d.deviceId === targetId);
+  if (!found) return;
+  cancelScheduleEdit();
+  device = found;
+  session.activeDeviceId = device.deviceId;
+  saveSession();
+  pollRemaining = POLL_INTERVAL_SECONDS;
+  renderPoll();
+  closeHeaderPopovers();
+  syncWifiForm();
+  renderDevicePickers();
+  paintPaper(activeMessages().find((item) => item.id === device.lastDisplayedMessageId) || null);
+  renderSent();
+  updateBanner();
+  restoreLed();
+  notify(`已切換操作「${device.name}」。`);
+}
+
+function addNewDeviceFromForm() {
+  if (!session) return;
+  const nameField = document.getElementById("newDeviceName");
+  const ssidField = document.getElementById("newDeviceWifiSsid");
+  const passField = document.getElementById("newDeviceWifiPass");
+  const name = normalizeName(nameField?.value || "");
+  const ssid = normalizeName(ssidField?.value || "");
+  if (passField) passField.value = "";
+
+  if (!name) {
+    notify("請填寫新裝置名稱，例如：書房電子紙。");
+    nameField?.focus();
+    return;
+  }
+  if (devices.some((d) => normalizeName(d.name) === name)) {
+    notify("已經有同名裝置，請換一個名稱。");
+    return;
+  }
+
+  const created = sanitizeDevice({
+    deviceId: newDeviceId(),
+    name,
+    wifiConnected: !!ssid,
+    wifiSsid: ssid || ""
+  }, name);
+  devices.push(created);
+  if (ssid) {
+    rememberWifiSsid(ssid);
+    playNfc();
+  }
+  if (nameField) nameField.value = "";
+  if (ssidField) ssidField.value = "";
+  saveDevices();
+  selectDevice(created.deviceId);
+  notify(ssid ? `已新增「${name}」並連上「${ssid}」。密碼沒有保存。` : `已新增「${name}」。可隨時點右上角連上 Wi-Fi。`);
+}
+
+function renameCurrentDevice(rawName) {
+  if (!session) return;
+  const name = normalizeName(rawName);
+  if (!name) {
+    notify("裝置名稱不能空白。");
+    return;
+  }
+  if (devices.some((d) => d.deviceId !== device.deviceId && normalizeName(d.name) === name)) {
+    notify("已經有另一台同名裝置。");
+    return;
+  }
+  device.name = name;
+  saveDevices();
+  renderDevicePickers();
+  updateBanner();
+  notify(`裝置已重新命名為「${name}」。`);
+}
+
+function removeDevice(deviceId) {
+  if (!session || devices.length <= 1) return;
+  const target = devices.find((d) => d.deviceId === deviceId);
+  if (!target) return;
+  if (!confirm(`要移除裝置「${target.name}」以及這台裝置的留言與排程嗎？`)) return;
+  devices = devices.filter((d) => d.deviceId !== deviceId);
+  messages = messages.filter((m) => m.deviceId !== deviceId);
+  schedules = schedules.filter((s) => s.deviceId !== deviceId);
+  saveMessages();
+  saveSchedules();
+  if (device.deviceId === deviceId) {
+    device = devices[0];
+    session.activeDeviceId = device.deviceId;
+    saveSession();
+  }
+  saveDevices();
+  renderDevicePickers();
+  paintPaper(activeMessages().find((item) => item.id === device.lastDisplayedMessageId) || null);
+  renderSent();
+  updateBanner();
+  restoreLed();
+  notify(`已移除「${target.name}」。`);
+}
+
+function renderWifiPopover() {
+  const devNameEl = document.getElementById("wifiPopoverDeviceName");
+  const statusEl = document.getElementById("wifiPopoverStatus");
+  const savedBox = document.getElementById("savedWifiSection");
+  const savedList = document.getElementById("savedWifiList");
+  const quickSsid = document.getElementById("quickWifiSsid");
+  const quickPass = document.getElementById("quickWifiPass");
+  const disconnectBtn = document.getElementById("btnQuickWifiDisconnect");
+
+  if (devNameEl) devNameEl.textContent = device.name;
+  if (statusEl) {
+    statusEl.textContent = device.wifiConnected
+      ? `目前已連上「${device.wifiSsid}」`
+      : "目前尚未連上 Wi-Fi";
+  }
+  if (quickSsid) quickSsid.value = device.wifiSsid || "";
+  if (quickPass) quickPass.value = "";
+  if (disconnectBtn) disconnectBtn.disabled = !device.wifiConnected;
+
+  if (savedBox && savedList) {
+    savedList.replaceChildren();
+    if (!savedWifiSsids.length) {
+      savedBox.hidden = true;
+    } else {
+      savedBox.hidden = false;
+      savedWifiSsids.forEach((ssid) => {
+        const chip = document.createElement("button");
+        chip.type = "button";
+        const isCurrent = device.wifiConnected && device.wifiSsid === ssid;
+        chip.className = `family-chip ${isCurrent ? "is-current-ssid" : ""}`;
+        chip.textContent = isCurrent ? `${ssid}（連線中）` : ssid;
+        chip.addEventListener("click", () => applyWifiConnection(ssid, null));
+        savedList.appendChild(chip);
+      });
+    }
+  }
+}
+
 function syncWifiForm() {
   const ssid = document.getElementById("cfgWifiSsid");
   const pass = document.getElementById("cfgWifiPass");
+  const quickSsid = document.getElementById("quickWifiSsid");
+  const quickPass = document.getElementById("quickWifiPass");
   if (ssid) ssid.value = session ? (device.wifiSsid || "") : "";
   if (pass) pass.value = "";
+  if (quickSsid) quickSsid.value = session ? (device.wifiSsid || "") : "";
+  if (quickPass) quickPass.value = "";
 }
 
-function clearCurrentFamilyData() {
+function applyWifiConnection(rawSsid, passField) {
+  if (!session) return;
+  if (passField) passField.value = "";
+  const ssid = normalizeName(rawSsid);
+  if (!ssid) {
+    notify("請先填寫 Wi-Fi 名稱。");
+    return;
+  }
+  device.wifiConnected = true;
+  device.wifiSsid = ssid;
+  rememberWifiSsid(ssid);
+  saveDevice();
+  syncWifiForm();
+  renderDevicePickers();
+  renderWifiPopover();
+  closeHeaderPopovers();
+  playNfc();
+  updateBanner();
+  notify(`已寫入「${ssid}」。密碼沒有保存。`);
+  logSim(`「${device.name}」已連上 Wi-Fi：${ssid}。`);
+}
+
+function connectWifiFromSettings() {
+  const ssidField = document.getElementById("cfgWifiSsid");
+  const passField = document.getElementById("cfgWifiPass");
+  applyWifiConnection(ssidField ? ssidField.value : "", passField);
+}
+
+function connectWifiFromPopover() {
+  const ssidField = document.getElementById("quickWifiSsid");
+  const passField = document.getElementById("quickWifiPass");
+  applyWifiConnection(ssidField ? ssidField.value : "", passField);
+}
+
+function disconnectWifi() {
+  if (!session) return;
+  device.wifiConnected = false;
+  saveDevice();
+  renderDevicePickers();
+  renderWifiPopover();
+  closeHeaderPopovers();
+  updateBanner();
+  notify("裝置已離線。讀取與定時檢查都不會更新紙面。");
+}
+
+function clearCurrentDeviceData() {
   if (!session) return;
   localStorage.removeItem(accountLayoutDraftKey(session.accountId));
-  messages = [];
-  schedules = [];
-  device = defaultDevice();
+  messages = messages.filter((m) => m.deviceId !== device.deviceId);
+  schedules = schedules.filter((s) => s.deviceId !== device.deviceId);
+  device = sanitizeDevice({ deviceId: device.deviceId, name: device.name }, device.name);
   pollRemaining = POLL_INTERVAL_SECONDS;
   saveMessages();
   saveSchedules();
@@ -1311,23 +2231,26 @@ function clearCurrentFamilyData() {
   paintPaper(null);
   resetComposer();
   syncWifiForm();
+  renderDevicePickers();
   renderSent();
-  renderSchedule();
   renderPoll();
   updateBanner();
-  notify("這個家庭的本機資料已清空。");
-  logSim("已清空目前家庭的本機資料。");
+  notify("目前裝置的本機資料已清空。");
+  logSim("已清空目前裝置的本機資料。");
 }
 
 function clearAllFamilies() {
+  closeHeaderPopovers();
   storageKeys().forEach((key) => {
     if (key.startsWith("ecare_") || key.startsWith(LEGACY_PREFIX)) localStorage.removeItem(key);
   });
   accounts = [];
   session = null;
+  devices = [];
+  device = defaultDevice({ deviceId: "dev_default" });
+  savedWifiSsids = [];
   messages = [];
   schedules = [];
-  device = defaultDevice();
   pollRemaining = POLL_INTERVAL_SECONDS;
   setLed(false);
   resetComposer();
@@ -1339,33 +2262,6 @@ function clearAllFamilies() {
   logSim("已清除這個瀏覽器裡的全部家庭。");
 }
 
-function connectWifi() {
-  if (!session) return;
-  const ssidField = document.getElementById("cfgWifiSsid");
-  const passField = document.getElementById("cfgWifiPass");
-  const ssid = ssidField.value.trim();
-  if (!ssid) {
-    notify("請先填寫 Wi-Fi 名稱。");
-    return;
-  }
-  device.wifiConnected = true;
-  device.wifiSsid = ssid;
-  passField.value = "";
-  saveDevice();
-  playNfc();
-  updateBanner();
-  notify(`已寫入「${ssid}」。密碼沒有保存。`);
-  logSim("已連上 Wi-Fi。");
-}
-
-function disconnectWifi() {
-  if (!session) return;
-  device.wifiConnected = false;
-  saveDevice();
-  updateBanner();
-  notify("裝置已離線。讀取與定時檢查都不會更新紙面。");
-}
-
 function resetSentFilter() {
   sentFilter = "all";
   document.querySelectorAll("#sentFilters .filter-chip").forEach((chip) => {
@@ -1374,6 +2270,7 @@ function resetSentFilter() {
 }
 
 function showTab(id) {
+  closeHeaderPopovers();
   if (session && id !== "tab-designer") saveLayoutDraft();
   document.querySelectorAll(".nav-tab-item").forEach((button) => {
     const on = button.dataset.tab === id;
@@ -1386,7 +2283,7 @@ function showTab(id) {
   });
   if (id === "tab-designer") drawPreview();
   if (id === "tab-sent") renderSent();
-  if (id === "tab-schedule") renderSchedule();
+  if (id === "tab-settings") renderDevicePickers();
 }
 
 function setAuthNotice(text) {
@@ -1453,11 +2350,12 @@ function renderSettingsFamily() {
 }
 
 function setLocked(locked) {
+  closeHeaderPopovers();
   const gate = document.getElementById("authGate");
   const tabs = document.getElementById("appTabs");
   const nav = document.getElementById("appNav");
   const banner = document.getElementById("modeStatusBanner");
-  const header = document.querySelector(".app-top-header");
+  const header = document.getElementById("appTopHeader");
   if (gate) gate.hidden = !locked;
   if (tabs) tabs.hidden = locked;
   if (nav) nav.hidden = locked;
@@ -1470,6 +2368,8 @@ function showAuth() {
   setLocked(true);
   paintPaper(null);
   setLed(false);
+  const deviceHeading = document.getElementById("device-heading");
+  if (deviceHeading) deviceHeading.textContent = DEFAULT_DEVICE_NAME;
   renderKnownFamilies();
   showAuthMode("register");
   const screen = document.getElementById("epaperScreen");
@@ -1481,31 +2381,44 @@ function enterApp() {
   setLocked(false);
   const account = currentAccount();
   const title = document.getElementById("roomTitle");
-  if (title) title.textContent = account ? account.name : "客廳裝置";
+  if (title) title.textContent = account ? account.name : "家庭空間";
   renderSettingsFamily();
+  renderDevicePickers();
   syncWifiForm();
-  paintPaper(messages.find((item) => item.id === device.lastDisplayedMessageId) || null);
+  paintPaper(activeMessages().find((item) => item.id === device.lastDisplayedMessageId) || null);
   renderSent();
-  renderSchedule();
   updateBanner();
   restoreLed();
   showCardMode("quick");
   showTab("tab-designer");
 }
 
-function beginSession(account, migrated) {
-  session = { accountId: account.accountId, loggedInAt: new Date().toISOString() };
+function beginSession(account, migrated, preferredDeviceId = null) {
+  session = {
+    accountId: account.accountId,
+    activeDeviceId: preferredDeviceId,
+    loggedInAt: new Date().toISOString()
+  };
   saveSession();
   loadAccountData();
   resetComposer();
   loadLayoutDraft();
   enterApp();
   if (migrated) notify("已把這個瀏覽器裡原先的本機訊息移到這個家庭。");
-  else notify(`已進入「${account.name}」。`);
+  else if (device.wifiConnected) notify(`已進入「${account.name}」，「${device.name}」已連上「${device.wifiSsid}」。密碼沒有保存。`);
+  else notify(`已進入「${account.name}」。可隨時點右上角連上 Wi-Fi。`);
 }
 
-function registerFamily(rawName) {
-  const name = normalizeName(rawName);
+// 單頁整合式註冊：支援一鍵建立家庭＋裝置＋連 Wi-Fi，亦支援略過 Wi-Fi
+function registerFamily(options = {}) {
+  const name = normalizeName(options.name);
+  const devName = normalizeName(options.deviceName) || DEFAULT_DEVICE_NAME;
+  const ssid = normalizeName(options.wifiSsid);
+  const skipWifi = !!options.skipWifi;
+
+  const passField = document.getElementById("registerWifiPass");
+  if (passField) passField.value = "";
+
   if (!name) {
     setAuthNotice("請填寫家庭名稱。");
     return;
@@ -1514,20 +2427,42 @@ function registerFamily(rawName) {
     setAuthNotice("這個瀏覽器裡已經有這個家庭名稱。請換一個，或改為登入。");
     return;
   }
+  if (!skipWifi && !ssid) {
+    setAuthNotice("請填寫 Wi-Fi 名稱，或點下方「稍後設定 Wi-Fi」先建立家庭。");
+    document.getElementById("registerWifiSsid")?.focus();
+    return;
+  }
+
   const account = {
     accountId: newAccountId(),
     name,
     createdAt: new Date().toISOString()
   };
+  const firstDevice = sanitizeDevice({
+    deviceId: newDeviceId(),
+    name: devName,
+    wifiConnected: !skipWifi && !!ssid,
+    wifiSsid: !skipWifi ? ssid : ""
+  }, devName);
+
   accounts.push(account);
   saveAccounts();
   localStorage.setItem(accountMessagesKey(account.accountId), "[]");
   localStorage.setItem(accountSchedulesKey(account.accountId), "[]");
-  localStorage.setItem(accountDeviceKey(account.accountId), JSON.stringify(sanitizeDevice(defaultDevice())));
-  const migrated = migrateLegacyInto(account.accountId);
-  const field = document.getElementById("registerName");
-  if (field) field.value = "";
-  beginSession(account, migrated);
+  localStorage.setItem(accountDevicesKey(account.accountId), JSON.stringify([firstDevice]));
+  localStorage.setItem(accountWifiListKey(account.accountId), JSON.stringify(!skipWifi && ssid ? [ssid] : []));
+
+  if (!skipWifi && ssid) playNfc();
+
+  const migrated = migrateLegacyInto(account.accountId, firstDevice.deviceId);
+  const regName = document.getElementById("registerName");
+  const regDev = document.getElementById("registerDeviceName");
+  const regSsid = document.getElementById("registerWifiSsid");
+  if (regName) regName.value = "";
+  if (regDev) regDev.value = DEFAULT_DEVICE_NAME;
+  if (regSsid) regSsid.value = "";
+
+  beginSession(account, migrated, firstDevice.deviceId);
 }
 
 function loginAccount(account) {
@@ -1554,12 +2489,15 @@ function loginByName(rawName) {
 
 function logout() {
   saveLayoutDraft();
+  closeHeaderPopovers();
   resetSentFilter();
   session = null;
   saveSession();
+  devices = [];
+  device = defaultDevice({ deviceId: "dev_default" });
+  savedWifiSsids = [];
   messages = [];
   schedules = [];
-  device = defaultDevice();
   pollRemaining = POLL_INTERVAL_SECONDS;
   renderPoll();
   resetComposer();
@@ -1590,6 +2528,10 @@ function initSplash() {
   }, 1950);
   setTimeout(finish, 2200);
 }
+
+// ============================================================================
+// 排版設計畫布邏輯
+// ============================================================================
 
 function clampNum(value, min, max) {
   const n = Number(value);
@@ -1703,7 +2645,7 @@ function layoutDraftKey() {
 function saveLayoutDraft() {
   if (!session) return;
   localStorage.setItem(layoutDraftKey(), JSON.stringify({
-    title: withoutEmoji(document.getElementById("layoutTitle")?.value || ""),
+    title: withoutEmoji(document.getElementById("designTitle")?.value || ""),
     elements: layoutElements
   }));
 }
@@ -1714,12 +2656,12 @@ function loadLayoutDraft() {
   layoutSelectedId = null;
   layoutTextBefore = null;
   layoutElements = [];
-  const title = document.getElementById("layoutTitle");
+  const title = document.getElementById("designTitle");
   const raw = session ? parseJson(localStorage.getItem(layoutDraftKey()), null) : null;
   if (raw && Array.isArray(raw.elements)) {
     layoutElements = normalizeElements(raw.elements);
-    if (title) title.value = withoutEmoji(raw.title || "");
-  } else if (title) title.value = "";
+    if (title && raw.title) title.value = withoutEmoji(raw.title || "");
+  }
   renderLayout();
 }
 
@@ -1729,8 +2671,6 @@ function clearLayoutMemory() {
   layoutFuture = [];
   layoutSelectedId = null;
   layoutTextBefore = null;
-  const title = document.getElementById("layoutTitle");
-  if (title) title.value = "";
   renderLayout();
 }
 
@@ -2104,7 +3044,7 @@ function renderLayoutElement(el, interactive) {
   return node;
 }
 
-function buildLayoutSheet(layout, timeText) {
+function buildLayoutSheet(layout, timeText, authorText = "") {
   const sheet = document.createElement("div");
   sheet.className = "epd-sheet is-layout";
   const time = document.createElement("div");
@@ -2116,6 +3056,13 @@ function buildLayoutSheet(layout, timeText) {
     board.appendChild(renderLayoutElement(el, false));
   });
   sheet.append(time, board);
+  const cleanAuthor = withoutEmoji(authorText || "").trim();
+  if (cleanAuthor) {
+    const authorEl = document.createElement("div");
+    authorEl.className = "epd-layout-author";
+    authorEl.textContent = `— ${cleanAuthor}`;
+    sheet.appendChild(authorEl);
+  }
   return sheet;
 }
 
@@ -2410,10 +3357,22 @@ function onLayoutStudioClick(event) {
 
 function showCardMode(mode) {
   cardMode = mode === "layout" ? "layout" : "quick";
+  const quickPreview = document.getElementById("quickPreviewBox");
+  const layoutPreview = document.getElementById("layoutPreviewBox");
   const quick = document.getElementById("quickStudio");
   const layout = document.getElementById("layoutStudio");
+  if (quickPreview) quickPreview.hidden = cardMode !== "quick";
+  if (layoutPreview) layoutPreview.hidden = cardMode !== "layout";
   if (quick) quick.hidden = cardMode !== "quick";
   if (layout) layout.hidden = cardMode !== "layout";
+
+  // 依目前模式顯示對應工具按鈕，並自動收起不屬於目前模式的抽屜
+  document.querySelectorAll("#toolButtonsBar .tool-pill-btn").forEach((btn) => {
+    const scope = btn.dataset.scope;
+    btn.hidden = scope !== "both" && scope !== cardMode;
+  });
+  closeAllToolDrawers();
+
   const quickBtn = document.getElementById("btnModeQuick");
   const layoutBtn = document.getElementById("btnModeLayout");
   if (quickBtn) {
@@ -2428,18 +3387,29 @@ function showCardMode(mode) {
   else renderLayout();
 }
 
-function sendLayout() {
-  const title = document.getElementById("layoutTitle")?.value || "";
-  sendFields({
-    kind: "layout",
-    title,
-    layout: { elements: layoutElements },
-    origin: "quick"
+function closeAllToolDrawers() {
+  document.querySelectorAll("#toolButtonsBar .tool-pill-btn").forEach((btn) => {
+    btn.setAttribute("aria-expanded", "false");
+  });
+  document.querySelectorAll(".tool-drawer").forEach((drawer) => {
+    drawer.hidden = true;
   });
 }
 
+function toggleToolDrawer(toolKey) {
+  const targetDrawer = document.getElementById(`drawer-${toolKey}`);
+  const targetBtn = document.querySelector(`#toolButtonsBar .tool-pill-btn[data-tool="${toolKey}"]`);
+  if (!targetDrawer || !targetBtn) return;
+  const opening = targetDrawer.hidden;
+  closeAllToolDrawers();
+  if (opening) {
+    targetDrawer.hidden = false;
+    targetBtn.setAttribute("aria-expanded", "true");
+  }
+}
+
 function loadLayoutMessage(id) {
-  const source = messages.find((item) => item.id === id);
+  const source = activeMessages().find((item) => item.id === id);
   if (!source || source.kind !== "layout" || !source.layout) {
     notify("這一則不是排版卡。");
     return;
@@ -2447,7 +3417,7 @@ function loadLayoutMessage(id) {
   const before = snapshotElements();
   layoutElements = normalizeElements(source.layout.elements);
   layoutSelectedId = null;
-  const title = document.getElementById("layoutTitle");
+  const title = document.getElementById("designTitle");
   if (title) title.value = source.title || "";
   pushPast(before);
   showTab("tab-designer");
@@ -2530,17 +3500,67 @@ function initLayoutEditor() {
   document.getElementById("layoutStudio")?.addEventListener("click", onLayoutStudioClick);
 }
 
+// ============================================================================
+// 全域事件綁定與初始化
+// ============================================================================
+
 function bindEvents() {
   document.querySelectorAll(".nav-tab-item").forEach((button) => {
     button.addEventListener("click", () => showTab(button.dataset.tab));
   });
-  document.getElementById("btnSendDesign")?.addEventListener("click", sendDraft);
-  document.getElementById("btnSendBottom")?.addEventListener("click", sendDraft);
+
+  // 左上角多裝置選單與右上角 Wi-Fi 快速面板
+  document.getElementById("btnDeviceSwitcher")?.addEventListener("click", toggleDevicePopover);
+  document.getElementById("btnCloseDevicePopover")?.addEventListener("click", closeHeaderPopovers);
+  document.getElementById("appConnStatus")?.addEventListener("click", () => toggleWifiPopover());
+  document.getElementById("btnBannerConnectWifi")?.addEventListener("click", () => toggleWifiPopover(true));
+  document.getElementById("btnCloseWifiPopover")?.addEventListener("click", closeHeaderPopovers);
+
+  document.getElementById("addDeviceForm")?.addEventListener("submit", (event) => {
+    event.preventDefault();
+    addNewDeviceFromForm();
+  });
+  document.getElementById("renameDeviceForm")?.addEventListener("submit", (event) => {
+    event.preventDefault();
+    renameCurrentDevice(document.getElementById("renameDeviceInput")?.value || "");
+  });
+  document.getElementById("quickWifiForm")?.addEventListener("submit", (event) => {
+    event.preventDefault();
+    connectWifiFromPopover();
+  });
+  document.getElementById("btnQuickWifiDisconnect")?.addEventListener("click", disconnectWifi);
+
+  // 留言卡統一送出／排程按鈕
+  document.getElementById("btnSendDesign")?.addEventListener("click", submitUnifiedCard);
+  document.getElementById("btnSendLayout")?.addEventListener("click", submitUnifiedCard);
+  document.getElementById("btnSendBottom")?.addEventListener("click", submitUnifiedCard);
   document.getElementById("btnLoadPaper")?.addEventListener("click", loadPaperIntoDraft);
   document.getElementById("btnModeQuick")?.addEventListener("click", () => showCardMode("quick"));
   document.getElementById("btnModeLayout")?.addEventListener("click", () => showCardMode("layout"));
-  document.getElementById("btnSendLayout")?.addEventListener("click", sendLayout);
-  document.getElementById("btnSendLayoutBottom")?.addEventListener("click", sendLayout);
+  document.getElementById("btnCancelScheduleEdit")?.addEventListener("click", cancelScheduleEdit);
+
+  // 發送時機與重複週期選擇器
+  document.getElementById("deliveryModeSelector")?.addEventListener("click", (event) => {
+    const btn = event.target.closest("button[data-delivery]");
+    if (btn) setDeliveryMode(btn.dataset.delivery);
+  });
+  document.getElementById("repeatCycleSelector")?.addEventListener("click", (event) => {
+    const btn = event.target.closest("button[data-repeat]");
+    if (btn) setRepeatCycle(btn.dataset.repeat);
+  });
+  document.getElementById("weekdayPicker")?.addEventListener("click", (event) => {
+    const btn = event.target.closest(".weekday-chip");
+    if (!btn) return;
+    const day = Number(btn.dataset.day);
+    if (selectedWeekdays.includes(day)) {
+      if (selectedWeekdays.length > 1) selectedWeekdays = selectedWeekdays.filter((d) => d !== day);
+    } else {
+      selectedWeekdays = [...selectedWeekdays, day].sort((a, b) => a - b);
+    }
+    syncWeekdayButtons();
+  });
+
+  // 排版編輯器工具
   document.getElementById("btnLayoutUndo")?.addEventListener("click", undoLayout);
   document.getElementById("btnLayoutRedo")?.addEventListener("click", redoLayout);
   document.getElementById("btnAddText")?.addEventListener("click", () => addTextBox());
@@ -2553,22 +3573,70 @@ function bindEvents() {
   document.getElementById("btnLayerDown")?.addEventListener("click", () => moveLayer(-1));
   document.getElementById("btnDeleteEl")?.addEventListener("click", deleteSelected);
   document.getElementById("layoutFont")?.addEventListener("change", (event) => updateSelected({ fontId: event.target.value }));
-  document.getElementById("layoutTitle")?.addEventListener("input", saveLayoutDraft);
+
+  // 裝置實體讀取鍵與編輯欄位監聽
   document.getElementById("btnDeviceRead")?.addEventListener("click", pressRead);
   ["designTitle", "designBody", "designAuthor"].forEach((id) => {
-    document.getElementById(id)?.addEventListener("input", drawPreview);
+    document.getElementById(id)?.addEventListener("input", () => {
+      if (cardMode === "quick") drawPreview();
+      if (id === "designTitle") saveLayoutDraft();
+    });
   });
   document.getElementById("fontFamily")?.addEventListener("change", (event) => {
     draft.fontId = event.target.value;
     syncFontControls();
     drawPreview();
   });
-  document.querySelectorAll("#fontSizeSelector .font-chip").forEach((button) => {
-    button.addEventListener("click", () => {
-      draft.fontSize = Number(button.dataset.size);
-      syncSizeControls();
-      drawPreview();
-    });
+  // 工具按鈕列展開／收起
+  document.getElementById("toolButtonsBar")?.addEventListener("click", (event) => {
+    const btn = event.target.closest(".tool-pill-btn");
+    if (btn && btn.dataset.tool) toggleToolDrawer(btn.dataset.tool);
+  });
+  document.querySelectorAll("[data-close-drawer]").forEach((btn) => {
+    btn.addEventListener("click", closeAllToolDrawers);
+  });
+
+  // 快速發送：數字字體大小調整（16～140px）
+  const applyQuickFontSize = (val) => {
+    draft.fontSize = clampNum(val, 16, 140);
+    syncSizeControls();
+    drawPreview();
+  };
+  document.getElementById("btnFontDec")?.addEventListener("click", () => applyQuickFontSize((draft.fontSize || 36) - 4));
+  document.getElementById("btnFontInc")?.addEventListener("click", () => applyQuickFontSize((draft.fontSize || 36) + 4));
+  document.getElementById("fontSizeInput")?.addEventListener("input", (e) => applyQuickFontSize(e.target.value));
+  document.getElementById("fontSizeRange")?.addEventListener("input", (e) => applyQuickFontSize(e.target.value));
+
+  // 排版設計：文字框數字字級調整（16～140px）
+  const applyLayoutFontSize = (val) => {
+    const size = clampNum(val, 16, 140);
+    const lInput = document.getElementById("layoutSizeInput");
+    const lRange = document.getElementById("layoutSizeRange");
+    if (lInput) lInput.value = String(size);
+    if (lRange) lRange.value = String(size);
+    updateSelected({ fontSize: size });
+  };
+  document.getElementById("btnLayoutSizeDec")?.addEventListener("click", () => {
+    const el = selectedElement();
+    if (el && el.type === "text") applyLayoutFontSize((el.fontSize || 36) - 4);
+  });
+  document.getElementById("btnLayoutSizeInc")?.addEventListener("click", () => {
+    const el = selectedElement();
+    if (el && el.type === "text") applyLayoutFontSize((el.fontSize || 36) + 4);
+  });
+  document.getElementById("layoutSizeInput")?.addEventListener("input", (e) => applyLayoutFontSize(e.target.value));
+  document.getElementById("layoutSizeRange")?.addEventListener("input", (e) => applyLayoutFontSize(e.target.value));
+
+  // 署名同步顯示於排版預覽右下角
+  document.getElementById("designAuthor")?.addEventListener("input", () => {
+    const preview = document.getElementById("layoutAuthorPreview");
+    const val = withoutEmoji(document.getElementById("designAuthor")?.value || "").trim();
+    if (preview) {
+      preview.hidden = !val;
+      preview.textContent = val ? `— ${val}` : "";
+    }
+    const label = document.getElementById("toolLabelAuthor");
+    if (label) label.textContent = val ? `署名 ${val}` : "署名";
   });
   document.querySelectorAll("#inkPicker .ink-choice").forEach((button) => {
     button.addEventListener("click", () => {
@@ -2577,6 +3645,8 @@ function bindEvents() {
       drawPreview();
     });
   });
+
+  // 已發送篩選器（全部、已排程、常用、重要）
   document.getElementById("sentFilters")?.addEventListener("click", (event) => {
     const button = event.target.closest("button");
     if (!button) return;
@@ -2586,59 +3656,42 @@ function bindEvents() {
     });
     renderSent();
   });
+
+  // 註冊＋連 Wi-Fi 與登入
   document.getElementById("btnShowRegister")?.addEventListener("click", () => showAuthMode("register"));
   document.getElementById("btnShowLogin")?.addEventListener("click", () => showAuthMode("login"));
   document.getElementById("registerForm")?.addEventListener("submit", (event) => {
     event.preventDefault();
-    registerFamily(document.getElementById("registerName").value);
+    registerFamily({
+      name: document.getElementById("registerName")?.value || "",
+      deviceName: document.getElementById("registerDeviceName")?.value || DEFAULT_DEVICE_NAME,
+      wifiSsid: document.getElementById("registerWifiSsid")?.value || "",
+      skipWifi: false
+    });
+  });
+  document.getElementById("btnRegisterSkipWifi")?.addEventListener("click", () => {
+    registerFamily({
+      name: document.getElementById("registerName")?.value || "",
+      deviceName: document.getElementById("registerDeviceName")?.value || DEFAULT_DEVICE_NAME,
+      wifiSsid: "",
+      skipWifi: true
+    });
   });
   document.getElementById("loginForm")?.addEventListener("submit", (event) => {
     event.preventDefault();
-    loginByName(document.getElementById("loginName").value);
+    loginByName(document.getElementById("loginName")?.value || "");
   });
   document.getElementById("btnLogout")?.addEventListener("click", logout);
-  document.getElementById("scheduleForm")?.addEventListener("submit", (event) => {
-    event.preventDefault();
-    if (!session) {
-      notify("請先註冊或登入一個家庭。");
-      return;
-    }
-    const time = document.getElementById("scheduleTime").value;
-    const body = withoutEmoji(document.getElementById("scheduleBody").value).trim();
-    if (!time || !body) {
-      notify("請填寫時間，以及要印在紙上的話。");
-      return;
-    }
-    const fontId = document.getElementById("scheduleFont").value;
-    schedules.push({
-      id: newId(),
-      time,
-      title: withoutEmoji(document.getElementById("scheduleTitle").value).trim(),
-      body,
-      color: document.getElementById("scheduleColor").value,
-      fontId,
-      fontSize: Number(document.getElementById("scheduleSize").value),
-      fontWeight: Number(document.getElementById("scheduleWeight").value),
-      lastFiredDate: null
-    });
-    saveSchedules();
-    document.getElementById("scheduleTitle").value = "";
-    document.getElementById("scheduleBody").value = "";
-    document.getElementById("scheduleTime").value = "";
-    renderSchedule();
-    renderSent();
-    checkSchedules();
-    notify("排程已存在這台裝置。到點會送出，紙面仍要按讀取。");
-  });
-  document.getElementById("scheduleFont")?.addEventListener("change", (event) => {
-    fillWeightSelect(document.getElementById("scheduleWeight"), event.target.value);
-  });
+
+  // 設定頁連線與資料清除
   document.getElementById("wifiForm")?.addEventListener("submit", (event) => event.preventDefault());
-  document.getElementById("btnSimulateNfc")?.addEventListener("click", connectWifi);
+  document.getElementById("btnSimulateNfc")?.addEventListener("click", connectWifiFromSettings);
   document.getElementById("btnDisconnect")?.addEventListener("click", disconnectWifi);
   document.getElementById("btnClearData")?.addEventListener("click", () => {
     if (!session) return;
-    if (confirm("要清空這個家庭在這台瀏覽器裡的訊息、排程與連線嗎？其他家庭不會被刪除。")) clearCurrentFamilyData();
+    if (confirm(`要清空「${device.name}」在這台瀏覽器裡的留言、排程與連線嗎？其他裝置與家庭不會被刪除。`)) {
+      clearCurrentDeviceData();
+    }
   });
   document.getElementById("btnClearAllFamilies")?.addEventListener("click", () => {
     if (!confirm("要清除這個瀏覽器裡的全部家庭嗎？每個家庭的訊息都會刪掉，而且不能復原。")) return;
@@ -2651,7 +3704,7 @@ function bindEvents() {
   });
   document.getElementById("btnDevPoll")?.addEventListener("click", runBackgroundCheck);
   document.getElementById("btnDevMelody")?.addEventListener("click", playMelody);
-  document.getElementById("btnDevClear")?.addEventListener("click", clearCurrentFamilyData);
+  document.getElementById("btnDevClear")?.addEventListener("click", clearCurrentDeviceData);
   window.addEventListener("pointerdown", () => { audioUnlocked = true; unlockAudio(); }, { once: true });
 }
 
@@ -2672,19 +3725,24 @@ function boot() {
   loadSession();
   if (session) loadAccountData();
   else {
+    devices = [];
+    device = defaultDevice({ deviceId: "dev_default" });
+    savedWifiSsids = [];
     messages = [];
     schedules = [];
-    device = defaultDevice();
   }
   if (devMode) document.getElementById("devBench")?.removeAttribute("hidden");
   fillFontSelect(document.getElementById("fontFamily"), draft.fontId);
-  fillFontSelect(document.getElementById("scheduleFont"), "noto-sans");
-  fillWeightSelect(document.getElementById("scheduleWeight"), "noto-sans");
+  fillMonthDaySelect();
+  selectedWeekdays = [taipeiParts().isoWeekday];
+  syncWeekdayButtons();
   buildIconPicker();
   initLayoutEditor();
   syncFontControls();
   syncInkControls();
   syncSizeControls();
+  setDeliveryMode("now");
+  setRepeatCycle("daily");
   initSplash();
   bindEvents();
   renderPoll();
@@ -2714,7 +3772,7 @@ window.ecare = {
   runBackgroundCheck,
   pressRead,
   checkSchedules,
-  clearCurrentFamilyData,
+  clearCurrentFamilyData: clearCurrentDeviceData,
   layoutSnapshot() {
     return {
       mode: cardMode,
@@ -2723,7 +3781,7 @@ window.ecare = {
       redoSteps: layoutFuture.length
     };
   },
-  clearLocalData: clearCurrentFamilyData,
+  clearLocalData: clearCurrentDeviceData,
   debugSetPollRemaining(value) {
     pollRemaining = value;
     renderPoll();
@@ -2735,9 +3793,12 @@ window.ecare = {
     return {
       accountId: session ? session.accountId : null,
       familyName: account ? account.name : "",
-      device: sanitizeDevice(device),
-      messages: messages.map((item) => ({ ...item })),
-      schedules: schedules.map((item) => ({ ...item })),
+      activeDeviceId: session ? device.deviceId : null,
+      device: sanitizeDevice(device, device.name),
+      devices: devices.map((d) => sanitizeDevice(d, d.name)),
+      savedWifiSsids: [...savedWifiSsids],
+      messages: activeMessages().map((item) => ({ ...item })),
+      schedules: activeSchedules().map((item) => ({ ...item })),
       melodyCount,
       pollRemaining,
       paper: document.getElementById("epaperContent")?.innerText || ""
