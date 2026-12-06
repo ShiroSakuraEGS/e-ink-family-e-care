@@ -113,6 +113,9 @@ let layoutPointer = null;
 let layoutTextBefore = null;
 let layoutRendering = false;
 let sentFilter = "all";
+let drawerSubTab = "members";      // "members" | "favorites"
+let drawerMemberFilter = "all";    // "all" | 成員名稱
+let drawerSampleFavIds = [];       // 從其他家庭成員範例紀錄收藏的 ID
 let pollRemaining = POLL_INTERVAL_SECONDS;
 let melodyCount = 0;
 let refreshing = false;
@@ -212,6 +215,53 @@ function accountDevicesKey(accountId) { return `ecare_${accountId}_devices_v1`; 
 function accountLegacySingleDeviceKey(accountId) { return `ecare_${accountId}_device_v1`; }
 function accountWifiListKey(accountId) { return `ecare_${accountId}_wifi_ssids_v1`; }
 function accountLayoutDraftKey(accountId) { return `ecare_${accountId}_layout_draft_v1`; }
+function accountDrawerFavKey(accountId) { return `ecare_${accountId}_drawer_favs_v1`; }
+
+// 同家庭帳號下其他家庭成員寄過的示範紀錄（不影響「已發送」計數，隨時可重發或加入收藏夾）
+const FAMILY_MEMBER_SAMPLES = [
+  {
+    id: "fam_sample_1",
+    isSample: true,
+    author: "大女兒 小雅",
+    deviceName: "客廳電子紙",
+    sentAt: "2026-12-06T09:30:00+08:00",
+    kind: "quick",
+    title: "記得喝水",
+    body: "媽媽，今天記得多喝水，晚上 7 點視訊見！〔喝水〕〔關心〕",
+    color: PAPER.black,
+    fontId: "noto-sans",
+    fontSize: 40,
+    fontWeight: 700
+  },
+  {
+    id: "fam_sample_2",
+    isSample: true,
+    author: "二兒子 阿明",
+    deviceName: "客廳電子紙",
+    sentAt: "2026-12-05T20:15:00+08:00",
+    kind: "quick",
+    title: "明日回診提醒",
+    body: "爸媽晚安！明天早上九點我開車帶你們去回診，健保卡、慢性處方箋和藥袋先放在玄關桌上，明天慢慢準備就好不用急喔。〔門診〕〔藥品〕",
+    color: PAPER.red,
+    fontId: "noto-sans",
+    fontSize: 34,
+    fontWeight: 700
+  },
+  {
+    id: "fam_sample_3",
+    isSample: true,
+    author: "小孫子 樂樂",
+    deviceName: "客廳電子紙",
+    sentAt: "2026-12-04T18:05:00+08:00",
+    kind: "quick",
+    title: "週末回家吃飯",
+    body: "阿公阿嬤，我這週六中午回家陪你們吃飯散步，好想吃阿嬤煮的菜！〔用餐〕〔散步〕〔關心〕",
+    color: PAPER.black,
+    fontId: "wenkai",
+    fontSize: 38,
+    fontWeight: 700
+  }
+];
 
 // 過濾並移除任何機密欄位，確保不落地儲存密碼
 function stripSecrets(item) {
@@ -350,6 +400,8 @@ function loadAccountData() {
   savedWifiSsids = Array.isArray(rawSsids)
     ? [...new Set(rawSsids.map((s) => normalizeName(s)).filter(Boolean))]
     : [];
+  const rawDrawerFavs = parseJson(localStorage.getItem(accountDrawerFavKey(accountId)), []);
+  drawerSampleFavIds = Array.isArray(rawDrawerFavs) ? rawDrawerFavs.map(String) : [];
   devices.forEach((d) => {
     if (d.wifiSsid && !savedWifiSsids.includes(d.wifiSsid)) savedWifiSsids.push(d.wifiSsid);
   });
@@ -986,6 +1038,7 @@ function sendFields(fields) {
   messages.push(message);
   saveMessages();
   renderSent();
+  renderDrawer();
   updateBanner();
   notify("已記在這台裝置。紙面要等按讀取才會更新。");
   logSim("已送出一則訊息，紙面未更新。");
@@ -993,7 +1046,7 @@ function sendFields(fields) {
 }
 
 function resend(id) {
-  const source = activeMessages().find((item) => item.id === id);
+  const source = messages.find((item) => item.id === id) || FAMILY_MEMBER_SAMPLES.find((item) => item.id === id);
   if (!source) return;
   if (source.kind === "layout" && source.layout) {
     sendFields({ kind: "layout", title: source.title, author: source.author, layout: source.layout, origin: "quick", deviceId: device.deviceId });
@@ -1332,11 +1385,220 @@ function actionButton(label, onClick) {
 }
 
 function setFolder(id, folder) {
-  const item = activeMessages().find((message) => message.id === id);
+  const item = messages.find((message) => message.id === id);
   if (!item) return;
   item.folder = folder;
   saveMessages();
   renderSent();
+  renderDrawer();
+}
+
+function saveDrawerSampleFavs() {
+  if (!session) return;
+  localStorage.setItem(accountDrawerFavKey(session.accountId), JSON.stringify(drawerSampleFavIds));
+}
+
+function toggleDrawerFavorite(entry) {
+  if (entry.isSample) {
+    if (drawerSampleFavIds.includes(entry.id)) {
+      drawerSampleFavIds = drawerSampleFavIds.filter((x) => x !== entry.id);
+      notify("已從收藏夾移出。");
+    } else {
+      drawerSampleFavIds.push(entry.id);
+      notify("已加入收藏夾，隨時可一鍵重發。");
+    }
+    saveDrawerSampleFavs();
+    renderDrawer();
+    return;
+  }
+  const target = messages.find((m) => m.id === entry.id);
+  if (!target) return;
+  const next = target.folder === "favorite" ? null : "favorite";
+  target.folder = next;
+  saveMessages();
+  renderSent();
+  renderDrawer();
+  notify(next ? "已加入收藏夾，隨時可一鍵重發。" : "已從收藏夾移出。");
+}
+
+function loadEntryIntoDesigner(entry) {
+  if (!entry) return;
+  if (entry.kind === "layout" && entry.layout) {
+    loadLayoutMessage(entry.id);
+    return;
+  }
+  // 將文字訊息載入小畫家畫布成為可編輯大字文字框
+  pushLayoutUndo();
+  layoutElements = [{
+    id: newLayoutElId(),
+    type: "text",
+    x: 40,
+    y: 44,
+    w: 520,
+    h: 260,
+    text: entry.body || "",
+    fontId: entry.fontId || "noto-sans",
+    size: clampNum(Number(entry.fontSize) || 38, 16, 140),
+    weight: Number(entry.fontWeight) || 700,
+    color: entry.color || PAPER.black,
+    align: "center"
+  }];
+  layoutSelectedId = layoutElements[0].id;
+  draft.author = entry.author || "";
+  const authorInput = document.getElementById("designAuthor");
+  if (authorInput) authorInput.value = draft.author;
+  updatePaintMetaLabels();
+  renderLayoutBoard();
+  saveLayoutDraft();
+  showTab("tab-designer");
+  notify("已將這則留言載入畫布，可修改後發送。");
+}
+
+function buildDrawerCard(entry, options = {}) {
+  const card = document.createElement("article");
+  card.className = "sent-card drawer-card";
+  card.dataset.drawerId = entry.id;
+
+  const topRow = document.createElement("div");
+  topRow.className = "drawer-card-head";
+
+  const memberBadge = document.createElement("span");
+  memberBadge.className = `drawer-member-badge ${entry.isSample ? "is-other" : "is-self"}`;
+  memberBadge.textContent = entry.author ? `👤 ${entry.author}` : "👤 家庭成員（未署名）";
+  topRow.appendChild(memberBadge);
+
+  const devBadge = document.createElement("span");
+  devBadge.className = "drawer-device-badge";
+  devBadge.textContent = entry.deviceName || DEFAULT_DEVICE_NAME;
+  topRow.appendChild(devBadge);
+
+  const isFav = entry.isSample
+    ? drawerSampleFavIds.includes(entry.id)
+    : entry.folder === "favorite";
+
+  if (options.showLongTag && (entry.body || "").length >= 30) {
+    const longTag = document.createElement("span");
+    longTag.className = "drawer-long-badge";
+    longTag.textContent = "長篇留言";
+    topRow.appendChild(longTag);
+  }
+  card.appendChild(topRow);
+
+  if (entry.kind === "layout" && entry.layout) {
+    const preview = document.createElement("div");
+    preview.className = "sent-layout-preview";
+    preview.appendChild(buildLayoutSheet(entry.layout, taipeiParts(new Date(entry.sentAt)).stamp));
+    card.appendChild(preview);
+  }
+
+  const body = document.createElement("p");
+  body.className = "drawer-body";
+  appendRich(body, entry.body || "（空白版面）");
+  card.appendChild(body);
+
+  const meta = document.createElement("p");
+  meta.className = "sent-meta";
+  const stamp = entry.sentAt ? taipeiParts(new Date(entry.sentAt)).stamp : "";
+  meta.textContent = `${stamp}${entry.isSample ? " · 其他成員紀錄" : " · 本家庭紀錄"}`;
+  card.appendChild(meta);
+
+  const actions = document.createElement("div");
+  actions.className = "sent-actions";
+  actions.append(
+    actionButton(`重發到「${device.name}」`, () => {
+      resend(entry.id);
+    }),
+    actionButton("載入編輯", () => loadEntryIntoDesigner(entry)),
+    actionButton(isFav ? "★ 已收藏" : "☆ 收藏", () => toggleDrawerFavorite(entry))
+  );
+  card.appendChild(actions);
+
+  return card;
+}
+
+function getAllFamilyDrawerEntries() {
+  const devMap = new Map(devices.map((d) => [d.deviceId, d.name]));
+  const realEntries = messages.map((m) => ({
+    ...m,
+    isSample: false,
+    deviceName: devMap.get(m.deviceId) || DEFAULT_DEVICE_NAME
+  }));
+  const sampleEntries = FAMILY_MEMBER_SAMPLES.map((s) => ({ ...s }));
+  return [...realEntries, ...sampleEntries].sort((a, b) => String(b.sentAt).localeCompare(String(a.sentAt)));
+}
+
+function renderDrawer() {
+  const membersPanel = document.getElementById("drawerMembersPanel");
+  const favPanel = document.getElementById("drawerFavoritesPanel");
+  const memberFiltersEl = document.getElementById("drawerMemberFilters");
+  const membersList = document.getElementById("drawerMembersList");
+  const favList = document.getElementById("drawerFavoritesList");
+  const favCountEl = document.getElementById("drawerFavCount");
+
+  const allEntries = getAllFamilyDrawerEntries();
+  const favEntries = allEntries.filter((e) => (e.isSample ? drawerSampleFavIds.includes(e.id) : e.folder === "favorite"));
+
+  if (favCountEl) favCountEl.textContent = String(favEntries.length);
+
+  document.querySelectorAll("#drawerSubtabs .filter-chip").forEach((chip) => {
+    const active = chip.dataset.drawerTab === drawerSubTab;
+    chip.classList.toggle("active", active);
+    chip.setAttribute("aria-selected", active ? "true" : "false");
+  });
+
+  if (membersPanel) membersPanel.hidden = drawerSubTab !== "members";
+  if (favPanel) favPanel.hidden = drawerSubTab !== "favorites";
+
+  if (memberFiltersEl) {
+    const memberNames = [...new Set(allEntries.map((e) => e.author || "未署名"))];
+    if (drawerMemberFilter !== "all" && !memberNames.includes(drawerMemberFilter)) {
+      drawerMemberFilter = "all";
+    }
+    memberFiltersEl.replaceChildren();
+    const makeChip = (val, label) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `filter-chip ${drawerMemberFilter === val ? "active" : ""}`;
+      btn.dataset.member = val;
+      btn.textContent = label;
+      btn.addEventListener("click", () => {
+        drawerMemberFilter = val;
+        renderDrawer();
+      });
+      return btn;
+    };
+    memberFiltersEl.appendChild(makeChip("all", "全部成員"));
+    memberNames.forEach((name) => {
+      memberFiltersEl.appendChild(makeChip(name, name));
+    });
+  }
+
+  if (membersList) {
+    membersList.replaceChildren();
+    const filtered = drawerMemberFilter === "all"
+      ? allEntries
+      : allEntries.filter((e) => (e.author || "未署名") === drawerMemberFilter);
+    if (!filtered.length) {
+      const empty = document.createElement("p");
+      empty.className = "empty-note";
+      empty.textContent = "目前還沒有這位成員的留言紀錄。";
+      membersList.appendChild(empty);
+    } else {
+      filtered.forEach((entry) => membersList.appendChild(buildDrawerCard(entry, { showLongTag: true })));
+    }
+  }
+
+  if (favList) {
+    favList.replaceChildren();
+    if (!favEntries.length) {
+      const empty = document.createElement("p");
+      empty.className = "empty-note";
+      empty.textContent = "收藏夾目前是空的。可在「家庭成員紀錄」點「☆ 收藏」，或在「已發送」點「收入常用」把常用或長篇留言存進來，隨時一鍵重發。";
+      favList.appendChild(empty);
+    } else {
+      favEntries.forEach((entry) => favList.appendChild(buildDrawerCard(entry, { showLongTag: true })));
+    }
+  }
 }
 
 function removeMessage(id) {
@@ -1347,6 +1609,7 @@ function removeMessage(id) {
   }
   saveMessages();
   renderSent();
+  renderDrawer();
   updateBanner();
 }
 
@@ -2317,6 +2580,7 @@ function showTab(id) {
   });
   if (id === "tab-designer") drawPreview();
   if (id === "tab-sent") renderSent();
+  if (id === "tab-drawer") renderDrawer();
   if (id === "tab-settings") renderDevicePickers();
 }
 
@@ -4074,6 +4338,14 @@ function bindEvents() {
       chip.classList.toggle("active", chip === button);
     });
     renderSent();
+  });
+
+  // 訊息抽屜子分頁切換（家庭成員紀錄 / 收藏夾）
+  document.getElementById("drawerSubtabs")?.addEventListener("click", (event) => {
+    const button = event.target.closest("button");
+    if (!button || !button.dataset.drawerTab) return;
+    drawerSubTab = button.dataset.drawerTab;
+    renderDrawer();
   });
 
   // 註冊＋連 Wi-Fi 與登入

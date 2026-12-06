@@ -53,11 +53,19 @@
   --eink-red: #C62828;
   --eink-yellow: #E6C200;
   --paper-bg: #FBF9F5;
-  --led-green: #10b981;
-  --bg-primary: #0a0d14;
-  --bg-surface: #111827;
-  --bg-elevated: #1f2937;
-  --border: rgba(255, 255, 255, 0.1);
+  --led-green: #22c55e;
+  /* E-Care 長這樣.pdf 暖紙米杏 ＋ 深森林綠 ＋ 暖陶橘色票 */
+  --brand-green: #1F4A3C;
+  --brand-green-hover: #17382D;
+  --brand-green-soft: #EBF3EF;
+  --brand-accent: #C96A3B;
+  --brand-accent-soft: #FBF0E9;
+  --text-main: #232A26;
+  --text-muted: #666059;
+  --bg-primary: #F6EFE6;
+  --bg-surface: #FFFFFF;
+  --bg-elevated: #FAF6F0;
+  --border: #E5DDD2;
   --font-main: "Noto Sans TC", "Atkinson Hyperlegible", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, monospace;
   --radius: 16px;
@@ -2141,6 +2149,502 @@ textarea.layout-text:focus {
   padding: 10px;
   border-radius: 12px;
   background: var(--bg-elevated);
-  border: 1px solid #38bdf8;
+  border: 1px solid var(--brand-green);
 }
 .paint-footer-bar .btn-action-send { margin-top: 8px; }
+
+/* ============================================================================
+   E-Care 長這樣.pdf 全站暖紙深綠主題覆寫 ＋ 預覽置頂／工具列置下 ＋ 訊息抽屜
+   ============================================================================ */
+body {
+  background: var(--bg-primary);
+  color: var(--text-main);
+}
+
+button:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  outline: 3px solid var(--brand-accent);
+  outline-offset: 2px;
+}
+
+.ambient-glow-bg {
+  background: radial-gradient(circle, rgba(201, 106, 59, 0.08), transparent 68%);
+}
+
+/* 頂部導覽列 */
+.navbar {
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid var(--border);
+  box-shadow: 0 4px 18px rgba(31, 74, 60, 0.06);
+}
+.brand-badge-line h1 {
+  color: var(--brand-green);
+}
+.subtext {
+  color: var(--text-muted);
+}
+.logo-mark {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+}
+.tag-version {
+  background: var(--brand-green-soft);
+  color: var(--brand-green);
+  border-color: rgba(31, 74, 60, 0.22);
+}
+.tag-spec {
+  background: var(--brand-accent-soft);
+  color: var(--brand-accent);
+  border-color: rgba(201, 106, 59, 0.28);
+}
+.eink-spec-capsule,
+.rtc-timer-capsule,
+.device-live-pill,
+.room-pill {
+  background: var(--bg-surface);
+  color: var(--text-main);
+  border: 1px solid var(--border);
+}
+.rtc-label {
+  color: var(--text-muted);
+}
+.rtc-clock {
+  color: var(--brand-green);
+}
+
+/* 區域標頭與提示文案 */
+.panel-kicker {
+  color: var(--brand-accent);
+}
+.panel-lead,
+.tag-meta,
+.label-hint,
+.font-note,
+.sent-meta,
+.empty-note,
+.read-hint,
+.bezel-caption {
+  color: var(--text-muted);
+}
+.showcase-header h3,
+.content-header-card h3,
+.modern-card h4,
+.sent-card h4,
+.auth-panel h3 {
+  color: var(--brand-green);
+}
+.content-header-card p {
+  color: var(--text-muted);
+}
+
+/* 通用按鈕與輸入框 */
+.btn-glass,
+.btn-ghost,
+.btn-ghost-inline,
+.btn-sm,
+.btn-tool-sync,
+.filter-chip,
+.font-chip,
+.ink-choice {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  color: var(--text-main);
+}
+.btn-glass:hover,
+.btn-ghost:hover,
+.btn-sm:hover,
+.filter-chip:hover,
+.font-chip:hover {
+  background: var(--brand-green-soft);
+  border-color: rgba(31, 74, 60, 0.35);
+  color: var(--brand-green);
+}
+.btn-glass.active-zoom,
+.filter-chip.active,
+.font-chip.active,
+.weekday-chip.active {
+  background: var(--brand-green);
+  border-color: var(--brand-green);
+  color: #FFFFFF;
+}
+.btn-solid-primary,
+.btn-action-send {
+  background: var(--brand-green);
+  border-color: var(--brand-green);
+  color: #FFFFFF;
+}
+.btn-solid-primary:hover,
+.btn-action-send:hover {
+  background: var(--brand-green-hover);
+  border-color: var(--brand-green-hover);
+}
+.modern-input,
+.modern-select,
+.modern-textarea {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  color: var(--text-main);
+}
+.modern-input::placeholder,
+.modern-textarea::placeholder {
+  color: #9A938A;
+}
+
+/* 手機外框與 App 介面 */
+.phone-frame {
+  background: #FFFFFF;
+  border: 8px solid #D9CFC1;
+  box-shadow: 0 24px 54px rgba(31, 74, 60, 0.14);
+}
+.phone-notch {
+  background: #D9CFC1;
+}
+.phone-home-indicator {
+  background: #CFC5B7;
+}
+.app-splash {
+  background: var(--bg-primary);
+  color: var(--brand-green);
+}
+.app-splash .splash-line {
+  color: var(--text-muted);
+}
+.app-header {
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border);
+}
+.app-device-btn {
+  color: var(--brand-green);
+}
+.app-device-btn:hover {
+  background: var(--brand-green-soft);
+}
+.app-conn-pill {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  color: var(--text-main);
+}
+.app-conn-pill.connected {
+  background: var(--brand-green-soft);
+  border-color: rgba(31, 74, 60, 0.3);
+  color: var(--brand-green);
+}
+.header-popover {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  box-shadow: 0 14px 32px rgba(35, 42, 38, 0.14);
+  color: var(--text-main);
+}
+.app-body {
+  background: var(--bg-primary);
+}
+.modern-card,
+.content-header-card,
+.sent-card,
+.stat-card,
+.onboarding-wifi-box {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  color: var(--text-main);
+  box-shadow: 0 2px 10px rgba(31, 74, 60, 0.04);
+}
+.stat-val {
+  color: var(--brand-green);
+}
+.stat-name {
+  color: var(--brand-accent);
+}
+.app-banner {
+  background: var(--brand-accent-soft);
+  border-bottom: 1px solid rgba(201, 106, 59, 0.25);
+  color: #8F421D;
+}
+.app-notice {
+  color: var(--brand-green);
+}
+.editing-schedule-banner {
+  background: var(--brand-accent-soft);
+  border: 1px solid rgba(201, 106, 59, 0.35);
+  color: var(--text-main);
+}
+.schedule-tag,
+.layout-tag {
+  background: var(--brand-accent-soft);
+  color: var(--brand-accent);
+  border: 1px solid rgba(201, 106, 59, 0.3);
+}
+.flow li {
+  background: var(--bg-elevated);
+  border-color: var(--border);
+  color: var(--text-muted);
+}
+.flow li.is-done {
+  background: var(--brand-green-soft);
+  border-color: rgba(31, 74, 60, 0.28);
+  color: var(--brand-green);
+}
+.flow li.is-current {
+  background: var(--brand-green);
+  border-color: var(--brand-green);
+  color: #FFFFFF;
+}
+
+/* 底部 4 分頁導覽列（留言卡 / 已發送 / 訊息抽屜 / 設定） */
+.app-bottom-bar {
+  background: var(--bg-surface);
+  border-top: 1px solid var(--border);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  padding: 6px 8px;
+}
+.nav-tab-item {
+  color: var(--text-muted);
+  font-size: 13px;
+  padding: 8px 4px;
+  border-radius: 10px;
+}
+.nav-tab-item.active {
+  background: var(--brand-green-soft);
+  color: var(--brand-green);
+  font-weight: 800;
+}
+
+/* 留言卡：預覽置頂、工具列置下（暖紙深綠配色） */
+.paint-canvas-frame {
+  position: sticky;
+  top: -4px;
+  z-index: 15;
+  margin-top: 0;
+  margin-bottom: 8px;
+  background: #ECE4D8;
+  padding: 7px;
+  border-radius: 14px;
+  border: 1px solid #DCD1C1;
+  box-shadow: 0 6px 16px rgba(31, 74, 60, 0.09);
+}
+.paint-ribbon {
+  position: static;
+  margin-top: 0;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 7px;
+  box-shadow: 0 2px 8px rgba(31, 74, 60, 0.05);
+}
+.paint-tool-group,
+.paint-history-group {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+}
+.paint-icon-btn {
+  color: var(--text-main);
+}
+.paint-icon-btn:hover:not(:disabled) {
+  background: var(--brand-green-soft);
+  color: var(--brand-green);
+}
+.paint-icon-btn.active,
+.paint-icon-btn[aria-expanded="true"] {
+  background: var(--brand-green);
+  border-color: var(--brand-green);
+  color: #FFFFFF;
+}
+.paint-danger-btn {
+  color: var(--eink-red);
+}
+.paint-select,
+.paint-size-box,
+.paint-mini-toggle,
+.paint-stroke-dots {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  color: var(--text-main);
+}
+.paint-mini-btn {
+  color: var(--text-main);
+}
+.paint-mini-btn:hover {
+  background: var(--brand-green-soft);
+  color: var(--brand-green);
+}
+.paint-mini-toggle.active {
+  background: var(--brand-green);
+  border-color: var(--brand-green);
+  color: #FFFFFF;
+}
+.stroke-dot-btn i {
+  background: var(--text-main);
+}
+.stroke-dot-btn.active {
+  background: var(--brand-green);
+}
+.stroke-dot-btn.active i {
+  background: #FFFFFF;
+}
+.swatch-btn {
+  border-color: #CFC5B7;
+}
+.swatch-btn.active {
+  border-color: var(--brand-accent);
+  box-shadow: 0 0 0 2px #FFFFFF, 0 0 0 4px var(--brand-accent);
+}
+.paint-mini-pop {
+  background: var(--bg-elevated);
+  border: 1px solid var(--brand-green);
+}
+.paint-chip-btn {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  color: var(--text-main);
+}
+.paint-chip-btn:hover {
+  background: var(--brand-green-soft);
+  border-color: var(--brand-green);
+  color: var(--brand-green);
+}
+.paint-meta-btn {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  color: var(--text-main);
+}
+.paint-meta-btn[aria-expanded="true"] {
+  background: var(--brand-green);
+  border-color: var(--brand-green);
+  color: #FFFFFF;
+}
+
+/* 訊息抽屜樣式（家庭成員紀錄 ＋ 收藏夾） */
+.drawer-subtabs {
+  margin-bottom: 10px;
+}
+.drawer-count-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  margin-left: 4px;
+  border-radius: 999px;
+  background: var(--brand-accent);
+  color: #FFFFFF;
+  font-size: 11px;
+  font-weight: 800;
+}
+.filter-chip.active .drawer-count-badge {
+  background: rgba(255, 255, 255, 0.25);
+  color: #FFFFFF;
+}
+.drawer-member-filters {
+  margin-bottom: 10px;
+  gap: 6px;
+}
+.drawer-member-filters .filter-chip {
+  min-height: 36px;
+  padding: 4px 12px;
+  font-size: 13px;
+}
+.drawer-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.drawer-member-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 800;
+}
+.drawer-member-badge.is-other {
+  background: var(--brand-accent-soft);
+  color: var(--brand-accent);
+  border: 1px solid rgba(201, 106, 59, 0.28);
+}
+.drawer-member-badge.is-self {
+  background: var(--brand-green-soft);
+  color: var(--brand-green);
+  border: 1px solid rgba(31, 74, 60, 0.25);
+}
+.drawer-device-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 700;
+}
+.drawer-long-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #FEF3C7;
+  color: #92400E;
+  font-size: 11px;
+  font-weight: 800;
+}
+.drawer-body {
+  font-size: 15px;
+  line-height: 1.6;
+  color: var(--text-main);
+  margin: 4px 0 6px;
+  white-space: pre-wrap;
+}
+
+/* 客廳電子紙實體外殼（呼應 E-Care 長這樣.pdf 溫潤白圓角機身） */
+.device-shell {
+  background: linear-gradient(155deg, #FFFFFF 0%, #F5EFE6 100%);
+  border: 2px solid #E2D7C8;
+  box-shadow: 0 24px 50px rgba(84, 66, 44, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  color: var(--text-main);
+}
+.device-shell .screw {
+  background: radial-gradient(circle, #DED5C8, #C7BBAE);
+}
+.optical-led-label,
+.nfc-mark,
+.shell-brand,
+.shell-port {
+  color: var(--text-muted);
+}
+.nfc-mark {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+}
+.piezo-grille span {
+  background: #C7BBAE;
+}
+.panel-bezel {
+  background: #EDE6DB;
+  border: 1px solid #D9CEBE;
+}
+.read-key {
+  background: linear-gradient(180deg, #FFFFFF 0%, #EFE8DD 100%);
+  border: 2px solid #D8CEBF;
+  color: var(--brand-green);
+  box-shadow: 0 6px 14px rgba(31, 74, 60, 0.12), inset 0 2px 0 #FFFFFF;
+}
+.read-key:hover {
+  border-color: var(--brand-green);
+  background: linear-gradient(180deg, #FFFFFF 0%, var(--brand-green-soft) 100%);
+}
+.read-key:active {
+  transform: translateY(2px);
+}
+.dev-bench {
+  background: var(--bg-surface);
+  border: 1px dashed var(--border);
+  color: var(--text-main);
+}
+.bench-console {
+  color: var(--text-muted);
+}

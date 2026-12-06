@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=JetBrains+Mono:wght@500;700&family=Noto+Sans+TC:wght@400;700&family=Noto+Serif+TC:wght@400;700&display=swap" rel="stylesheet">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="style.css?v=9.0">
+  <link rel="stylesheet" href="style.css?v=10.0">
 </head>
 <body>
   <a class="skip-link" href="#main-content">跳到主要內容</a>
@@ -191,6 +191,16 @@
                   <button type="button" id="btnCancelScheduleEdit" class="btn-sm">取消</button>
                 </div>
 
+                <!-- 1:1 白紙畫布預覽（固定於留言卡上方） -->
+                <div class="paint-canvas-frame" id="paintCanvasFrame">
+                  <div class="layout-stage" id="layoutStage">
+                    <div class="layout-timebar" id="layoutTimebar" role="note">發送後顯示時間</div>
+                    <div class="layout-board" id="layoutBoard" aria-label="電子紙畫布"></div>
+                    <div class="layout-author-preview" id="layoutAuthorPreview" hidden></div>
+                  </div>
+                </div>
+
+                <!-- 工具列位於預覽下方 -->
                 <div class="paint-ribbon" id="paintRibbon">
                   <!-- 第一排：工具箱 ＋ 復原／重做／刪除 -->
                   <div class="paint-row paint-tools-row">
@@ -276,15 +286,6 @@
                       <button type="button" class="paint-chip-btn" data-template="border">紅框問候</button>
                       <button type="button" class="paint-chip-btn" data-template="stack">上下兩段</button>
                     </div>
-                  </div>
-                </div>
-
-                <!-- 1:1 白紙畫布 -->
-                <div class="paint-canvas-frame">
-                  <div class="layout-stage" id="layoutStage">
-                    <div class="layout-timebar" id="layoutTimebar" role="note">發送後顯示時間</div>
-                    <div class="layout-board" id="layoutBoard" aria-label="電子紙畫布"></div>
-                    <div class="layout-author-preview" id="layoutAuthorPreview" hidden></div>
                   </div>
                 </div>
 
@@ -383,7 +384,29 @@
                 <div class="sent-list" id="sentList"></div>
               </div>
 
-              <!-- 分頁 3：設定 -->
+              <!-- 分頁 3：訊息抽屜（家庭成員紀錄 ＋ 收藏夾，皆可重發） -->
+              <div id="tab-drawer" class="tab-content">
+                <div class="content-header-card">
+                  <h3>訊息抽屜</h3>
+                  <p>查看同一個家庭帳號下其他成員寄過的訊息紀錄，以及收藏起來的長篇或常用留言，隨時都能一鍵重發。</p>
+                </div>
+
+                <div class="filter-row drawer-subtabs" id="drawerSubtabs" role="tablist" aria-label="訊息抽屜分類">
+                  <button type="button" class="filter-chip active" data-drawer-tab="members" role="tab" aria-selected="true">家庭成員紀錄</button>
+                  <button type="button" class="filter-chip" data-drawer-tab="favorites" role="tab" aria-selected="false">收藏夾 <span class="drawer-count-badge" id="drawerFavCount">0</span></button>
+                </div>
+
+                <div id="drawerMembersPanel">
+                  <div class="filter-row drawer-member-filters" id="drawerMemberFilters" role="tablist" aria-label="篩選家庭成員"></div>
+                  <div class="sent-list" id="drawerMembersList"></div>
+                </div>
+
+                <div id="drawerFavoritesPanel" hidden>
+                  <div class="sent-list" id="drawerFavoritesList"></div>
+                </div>
+              </div>
+
+              <!-- 分頁 4：設定 -->
               <div id="tab-settings" class="tab-content">
                 <div class="modern-card" id="familyCard">
                   <h4>目前的家庭</h4>
@@ -426,6 +449,7 @@
           <nav class="app-bottom-bar" id="appNav" aria-label="E-CARE 手機功能">
             <button type="button" class="nav-tab-item active" data-tab="tab-designer" aria-current="page">留言卡</button>
             <button type="button" class="nav-tab-item" data-tab="tab-sent">已發送</button>
+            <button type="button" class="nav-tab-item" data-tab="tab-drawer">訊息抽屜</button>
             <button type="button" class="nav-tab-item" data-tab="tab-settings">設定</button>
           </nav>
           <div class="phone-home-indicator" aria-hidden="true"></div>
@@ -498,6 +522,6 @@
       </section>
     </main>
   </div>
-  <script src="app.js?v=9.0"></script>
+  <script src="app.js?v=10.0"></script>
 </body>
 </html>
