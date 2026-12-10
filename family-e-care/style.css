@@ -2715,3 +2715,212 @@ select:focus-visible {
   font-weight: 700;
   color: var(--text-muted);
 }
+
+/* ============================================================================
+   手機版 RWD 專項最佳化（360px ~ 720px：原生 App 體驗、零橫向溢出）
+   ============================================================================ */
+html,
+body {
+  overflow-x: hidden;
+}
+
+@media (max-width: 720px) {
+  .layout-container {
+    padding: 8px 10px 28px;
+  }
+
+  /* 頂部導覽列緊湊化 */
+  .navbar {
+    padding: 10px 14px;
+    border-radius: 14px;
+    margin-bottom: 12px;
+    gap: 8px;
+  }
+  .logo-mark {
+    width: 34px;
+    height: 34px;
+    padding: 4px;
+    border-radius: 9px;
+  }
+  .brand-badge-line h1 {
+    font-size: 17px;
+  }
+  .subtext {
+    font-size: 12px;
+  }
+  .nav-controls {
+    width: 100%;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .eink-spec-capsule {
+    font-size: 11px;
+    padding: 4px 10px;
+  }
+
+  .workspace {
+    gap: 18px;
+  }
+  .audience-column,
+  .device-showcase {
+    width: 100%;
+  }
+  .audience-heading {
+    margin: 0 2px 8px;
+  }
+  .panel-lead {
+    font-size: 13px;
+  }
+
+  /* 手機上移除厚重假手機框，改為原生全幅 App 體驗，避免雙層捲動 */
+  .phone-frame {
+    width: 100%;
+    height: auto;
+    min-height: 0;
+    border: 1px solid var(--border);
+    border-radius: 18px;
+    box-shadow: 0 8px 24px rgba(31, 74, 60, 0.08);
+    overflow: visible;
+  }
+  .phone-speaker-earpiece,
+  .phone-home-indicator {
+    display: none;
+  }
+  .app-header {
+    padding: 10px 12px;
+    border-radius: 18px 18px 0 0;
+  }
+  .phone-scroll-body {
+    overflow: visible;
+    padding: 10px 10px 14px;
+  }
+  .header-popover {
+    left: 8px;
+    right: 8px;
+    width: auto;
+    max-width: none;
+  }
+
+  /* 底部 4 分頁導覽列固定於螢幕底部，好按且支援安全區 */
+  .app-bottom-bar {
+    position: sticky;
+    bottom: 0;
+    z-index: 30;
+    border-radius: 0 0 18px 18px;
+    padding: 6px 6px max(8px, env(safe-area-inset-bottom));
+    box-shadow: 0 -4px 14px rgba(31, 74, 60, 0.08);
+  }
+  .nav-tab-item {
+    min-height: 44px;
+    font-size: 13px;
+    padding: 8px 2px;
+  }
+
+  /* 留言卡：預覽置頂不遮住下方工具，小螢幕工具列不擠壓溢出 */
+  .paint-canvas-frame {
+    position: relative;
+    top: 0;
+    padding: 5px;
+    margin-bottom: 8px;
+  }
+  .paint-ribbon {
+    padding: 6px;
+    gap: 6px;
+  }
+  .paint-icon-btn {
+    width: 34px;
+    height: 34px;
+    min-width: 34px;
+    font-size: 16px;
+  }
+  .paint-icon-btn svg {
+    width: 17px;
+    height: 17px;
+  }
+  .paint-select {
+    flex: 1 1 120px;
+    max-width: none;
+  }
+  .paint-palette {
+    margin-left: 0;
+  }
+  .paint-footer-chips {
+    gap: 5px;
+  }
+  .paint-meta-btn {
+    font-size: 12px;
+    padding: 4px 6px;
+  }
+
+  /* 統計卡片 2×2 與表單雙欄單欄化 */
+  .stats-counter-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .split-row {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+  .sent-actions {
+    gap: 6px;
+  }
+  .sent-actions .btn-sm {
+    min-height: 38px;
+    padding: 6px 10px;
+    font-size: 12px;
+  }
+
+  /* 電子紙實體機身自適應手機寬度 */
+  .showcase-header {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+  }
+  .device-shell {
+    padding: 12px;
+    border-radius: 18px;
+  }
+  .device-shell .screw {
+    display: none;
+  }
+  .shell-top {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .shell-body {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+  .panel-bezel {
+    padding: 8px;
+  }
+  .shell-side {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 8px;
+    text-align: center;
+  }
+  .read-key {
+    width: 100%;
+    min-height: 60px;
+    font-size: 18px;
+  }
+  .device-back-body {
+    min-height: 220px;
+    padding: 14px 8px;
+  }
+}
+
+@media (max-width: 400px) {
+  .paint-tools-row {
+    gap: 4px;
+  }
+  .paint-icon-btn {
+    width: 31px;
+    height: 31px;
+    min-width: 31px;
+  }
+  .nav-tab-item {
+    font-size: 12px;
+  }
+}

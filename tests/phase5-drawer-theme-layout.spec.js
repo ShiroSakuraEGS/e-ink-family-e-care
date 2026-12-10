@@ -68,3 +68,20 @@ test("訊息抽屜可查看同帳號家庭成員紀錄、加入收藏夾並一�
   expect(snap.messages.length).toBe(1);
   expect(snap.messages[0].body).toContain("今天記得多喝水");
 });
+
+test("手機版 RWD（390×844 與 360×780）零水平溢出且核心元素完整顯示", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await registerFamily(page, { family: "手機家", wifiSsid: "Mob_WiFi", wifiPass: "12345678" });
+
+  for (const vp of [{ width: 390, height: 844 }, { width: 360, height: 780 }]) {
+    await page.setViewportSize(vp);
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    expect(overflow).toBeLessThanOrEqual(1);
+
+    const canvasBox = await page.locator("#paintCanvasFrame").boundingBox();
+    const ribbonBox = await page.locator("#paintRibbon").boundingBox();
+    expect(canvasBox.width).toBeLessThanOrEqual(vp.width);
+    expect(ribbonBox.width).toBeLessThanOrEqual(vp.width);
+    expect(canvasBox.y + canvasBox.height).toBeLessThanOrEqual(ribbonBox.y + 4);
+  }
+});
