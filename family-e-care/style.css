@@ -2648,3 +2648,70 @@ select:focus-visible {
 .bench-console {
   color: var(--text-muted);
 }
+
+/* 機身正／背面翻轉與背面 NFC 感應寫入區 */
+.nfc-back-hint-btn {
+  padding: 4px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(31, 74, 60, 0.28);
+  background: var(--brand-green-soft);
+  color: var(--brand-green);
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+}
+.nfc-back-hint-btn:hover {
+  background: var(--brand-green);
+  color: #FFFFFF;
+}
+.device-back-label {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--brand-accent);
+  letter-spacing: 0.05em;
+}
+.device-back-body {
+  min-height: 290px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  padding: 20px 16px;
+}
+.nfc-back-zone {
+  width: min(100%, 340px);
+  padding: 24px 20px;
+  border-radius: 20px;
+  border: 2px dashed rgba(31, 74, 60, 0.4);
+  background: var(--bg-elevated);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+}
+.nfc-back-icon {
+  width: 48px;
+  height: 48px;
+  color: var(--brand-green);
+}
+.nfc-back-title {
+  font-size: 16px;
+  font-weight: 900;
+  color: var(--brand-green);
+}
+.nfc-back-desc {
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--text-muted);
+}
+.device-back-specs {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px 16px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-muted);
+}

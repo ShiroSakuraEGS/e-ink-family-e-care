@@ -10,6 +10,7 @@ const STORAGE_KEYS = {
 };
 
 const POLL_INTERVAL_SECONDS = 180;
+const REFRESH_DURATION_MS = 10000;
 const DEFAULT_DEVICE_NAME = "客廳電子紙";
 const WEEKDAY_NAMES = { 1: "一", 2: "二", 3: "三", 4: "四", 5: "五", 6: "六", 7: "日" };
 
@@ -860,6 +861,7 @@ function fitBody(bodyEl, chosen) {
 
 function refreshPaper(message) {
   const overlay = document.getElementById("refreshOverlay");
+  const word = document.getElementById("refreshWord");
   const button = document.getElementById("btnDeviceRead");
   const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   if (reduce || !overlay) {
@@ -869,20 +871,26 @@ function refreshPaper(message) {
   refreshing = true;
   if (button) button.disabled = true;
   overlay.hidden = false;
-  const phases = ["", "phase-black", "phase-red", "phase-yellow", ""];
+  const totalSec = Math.round(REFRESH_DURATION_MS / 1000);
+  let remainingSec = totalSec;
+  if (word) word.textContent = `紙面更新中（${remainingSec}s）`;
+  const phases = ["phase-black", "phase-red", "phase-yellow", "", "phase-black", "phase-yellow", "phase-red", "", "phase-black", ""];
   let step = 0;
   const timer = setInterval(() => {
-    overlay.className = `refresh-overlay ${phases[step] || ""}`;
+    overlay.className = `refresh-overlay ${phases[step % phases.length] || ""}`;
     step += 1;
-  }, 760);
+    remainingSec = Math.max(1, totalSec - step);
+    if (word) word.textContent = `紙面更新中（${remainingSec}s）`;
+  }, 1000);
   setTimeout(() => {
     clearInterval(timer);
     overlay.className = "refresh-overlay";
     overlay.hidden = true;
+    if (word) word.textContent = `紙面更新中（${totalSec}s）`;
     paintPaper(message);
     refreshing = false;
     if (button) button.disabled = false;
-  }, 3800);
+  }, REFRESH_DURATION_MS);
 }
 
 function runBackgroundCheck(options = {}) {
@@ -4377,6 +4385,19 @@ function bindEvents() {
   // 設定頁連線與資料清除
   document.getElementById("wifiForm")?.addEventListener("submit", (event) => event.preventDefault());
   document.getElementById("btnSimulateNfc")?.addEventListener("click", connectWifiFromSettings);
+  // 機身正／背面翻轉（查看背面 NFC 感應區）
+  document.getElementById("btnFlipToBack")?.addEventListener("click", () => {
+    const front = document.getElementById("deviceFront");
+    const back = document.getElementById("deviceBack");
+    if (front) front.hidden = true;
+    if (back) back.hidden = false;
+  });
+  document.getElementById("btnFlipToFront")?.addEventListener("click", () => {
+    const front = document.getElementById("deviceFront");
+    const back = document.getElementById("deviceBack");
+    if (back) back.hidden = true;
+    if (front) front.hidden = false;
+  });
   document.getElementById("btnDisconnect")?.addEventListener("click", disconnectWifi);
   document.getElementById("btnClearData")?.addEventListener("click", () => {
     if (!session) return;
@@ -4459,6 +4480,7 @@ function boot() {
 
 window.ecare = {
   POLL_INTERVAL_SECONDS,
+  REFRESH_DURATION_MS,
   MELODY,
   taipeiParts,
   runBackgroundCheck,

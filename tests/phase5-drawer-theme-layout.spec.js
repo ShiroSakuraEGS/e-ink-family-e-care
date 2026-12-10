@@ -31,6 +31,15 @@ test("全站套用 E-Care 暖紙深綠配色，留言卡預覽置頂且工具列
   expect(canvasBox).not.toBeNull();
   expect(ribbonBox).not.toBeNull();
   expect(canvasBox.y + canvasBox.height).toBeLessThanOrEqual(ribbonBox.y + 4);
+
+  // 檢查刷新速度設定為 10 秒，且 NFC 位於機身背面可翻轉檢視
+  const refreshMs = await page.evaluate(() => window.ecare.REFRESH_DURATION_MS);
+  expect(refreshMs).toBe(10000);
+  await page.locator("#btnFlipToBack").click();
+  await expect(page.locator("#deviceBack")).toBeVisible();
+  await expect(page.locator("#nfcBackZone")).toContainText("NFC 感應寫入區");
+  await page.locator("#btnFlipToFront").click();
+  await expect(page.locator("#deviceFront")).toBeVisible();
 });
 
 test("訊息抽屜可查看同帳號家庭成員紀錄、加入收藏夾並一鍵重發", async ({ page }) => {

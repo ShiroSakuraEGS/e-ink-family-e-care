@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=JetBrains+Mono:wght@500;700&family=Noto+Sans+TC:wght@400;700&family=Noto+Serif+TC:wght@400;700&display=swap" rel="stylesheet">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="style.css?v=10.0">
+  <link rel="stylesheet" href="style.css?v=10.1">
 </head>
 <body>
   <a class="skip-link" href="#main-content">跳到主要內容</a>
@@ -477,32 +477,58 @@
           <span class="screw" aria-hidden="true"></span>
           <span class="screw" aria-hidden="true"></span>
           <span class="screw" aria-hidden="true"></span>
-          <div class="shell-top">
-            <div class="led-indicator-group">
-              <div class="optical-led" id="deviceLed"></div>
-              <span class="optical-led-label" id="ledLabel">待命</span>
+
+          <!-- 正面視圖（NFC 已移至機身背面） -->
+          <div class="device-face device-front" id="deviceFront">
+            <div class="shell-top">
+              <div class="led-indicator-group">
+                <div class="optical-led" id="deviceLed"></div>
+                <span class="optical-led-label" id="ledLabel">待命</span>
+              </div>
+              <button type="button" id="btnFlipToBack" class="nfc-back-hint-btn" title="翻轉查看機身背面的 NFC 感應區">NFC 在背面 ↻</button>
+              <div class="piezo-grille" title="蜂鳴孔">
+                <span></span><span></span><span></span><span></span><span></span>
+              </div>
             </div>
-            <div class="nfc-mark">NFC 寫入點</div>
-            <div class="piezo-grille" title="蜂鳴孔">
-              <span></span><span></span><span></span><span></span><span></span>
+            <div class="shell-body">
+              <div class="panel-bezel">
+                <div class="epaper-screen" id="epaperScreen">
+                  <div class="refresh-overlay" id="refreshOverlay" hidden>
+                    <span id="refreshWord">紙面更新中（10s）</span>
+                  </div>
+                  <div class="matte-paper-texture" aria-hidden="true"></div>
+                  <div class="epaper-render" id="epaperContent"></div>
+                </div>
+                <p class="bezel-caption">5.65 吋 · 600×448 · 刷新約 10 秒</p>
+              </div>
+              <div class="shell-side">
+                <button type="button" id="btnDeviceRead" class="read-key">讀取</button>
+                <p class="read-hint">新訊息顯示後按一下即確定收到；有待讀新訊息則換新紙（約 10 秒）。</p>
+                <p class="shell-brand">E-CARE</p>
+                <p class="shell-port">Type-C</p>
+              </div>
             </div>
           </div>
-          <div class="shell-body">
-            <div class="panel-bezel">
-              <div class="epaper-screen" id="epaperScreen">
-                <div class="refresh-overlay" id="refreshOverlay" hidden>
-                  <span id="refreshWord">紙面更新中</span>
-                </div>
-                <div class="matte-paper-texture" aria-hidden="true"></div>
-                <div class="epaper-render" id="epaperContent"></div>
-              </div>
-              <p class="bezel-caption">5.65 吋 · 600×448</p>
+
+          <!-- 背面視圖（NFC 感應寫入區） -->
+          <div class="device-face device-back" id="deviceBack" hidden>
+            <div class="shell-top">
+              <span class="device-back-label">機身背面</span>
+              <button type="button" id="btnFlipToFront" class="nfc-back-hint-btn">翻回正面 ↺</button>
             </div>
-            <div class="shell-side">
-              <button type="button" id="btnDeviceRead" class="read-key">讀取</button>
-              <p class="read-hint">新訊息顯示後按一下即確定收到；有待讀新訊息則換新紙。</p>
-              <p class="shell-brand">E-CARE</p>
-              <p class="shell-port">Type-C</p>
+            <div class="device-back-body">
+              <div class="nfc-back-zone" id="nfcBackZone">
+                <svg class="nfc-back-icon" viewBox="0 0 48 48" aria-hidden="true">
+                  <rect x="6" y="6" width="36" height="36" rx="10" fill="none" stroke="currentColor" stroke-width="2.5"/>
+                  <path d="M18 16v16l12-16v16" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+                <strong class="nfc-back-title">NFC 感應寫入區</strong>
+                <p class="nfc-back-desc">初次開箱或更換 Wi-Fi 時，請將手機背面上緣貼近機身背面此處寫入網路設定。</p>
+              </div>
+              <div class="device-back-specs">
+                <span>E-CARE · 5.65 吋四色電子紙</span>
+                <span>USB Type-C 充電 · 背面 NFC 配網</span>
+              </div>
             </div>
           </div>
         </div>
@@ -522,6 +548,6 @@
       </section>
     </main>
   </div>
-  <script src="app.js?v=10.0"></script>
+  <script src="app.js?v=10.1"></script>
 </body>
 </html>
