@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=JetBrains+Mono:wght@500;700&family=Noto+Sans+TC:wght@400;700&family=Noto+Serif+TC:wght@400;700&display=swap" rel="stylesheet">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="style.css?v=10.2">
+  <link rel="stylesheet" href="style.css?v=11.0">
 </head>
 <body>
   <a class="skip-link" href="#main-content">跳到主要內容</a>
@@ -70,7 +70,7 @@
             <span class="status-time" id="phoneClock">--:--</span>
             <div class="status-icons">
               <span>台北時間</span>
-              <span class="battery-icon">350mAh</span>
+              <span class="status-phone-battery" aria-hidden="true"><i></i></span>
             </div>
           </div>
 
@@ -138,6 +138,27 @@
               <button type="button" id="btnBannerConnectWifi" class="btn-banner-wifi" hidden>連 Wi-Fi</button>
             </div>
           </div>
+
+          <section class="device-power-card" id="devicePowerCard" aria-label="電子紙電量" hidden>
+            <div class="power-main">
+              <div class="power-glyph" id="powerGlyph" aria-hidden="true"><i id="powerGlyphFill"></i></div>
+              <div class="power-copy">
+                <div class="power-title" id="powerTitle">電子紙電量</div>
+                <div class="power-detail" id="powerDetail">登入後可查看剩餘電量。</div>
+              </div>
+              <span class="power-badge" id="powerBadge">充足</span>
+            </div>
+            <div class="power-meter" id="powerMeter" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="82" aria-label="電子紙剩餘電量百分比">
+              <span id="powerMeterFill"></span>
+            </div>
+            <p class="power-note" id="powerNote">350mAh。深度睡眠時幾乎不耗電；按讀取刷新紙面才會明顯下降。</p>
+            <div class="power-demo" role="group" aria-label="簡報電量示範">
+              <span class="power-demo-label">簡報示範</span>
+              <button type="button" class="filter-chip" data-power-preset="healthy" aria-pressed="true">充足</button>
+              <button type="button" class="filter-chip" data-power-preset="low" aria-pressed="false">偏低</button>
+              <button type="button" class="filter-chip" data-power-preset="charging" aria-pressed="false">充電中</button>
+            </div>
+          </section>
           <p class="app-notice" id="appNotice" role="status" hidden></p>
 
           <div class="phone-scroll-body">
@@ -406,7 +427,65 @@
                 </div>
               </div>
 
-              <!-- 分頁 4：設定 -->
+              <!-- 分頁 4：目標與鼓勵 -->
+              <div id="tab-goals" class="tab-content">
+                <div class="content-header-card">
+                  <h3>目標與鼓勵</h3>
+                  <p>把喝水、服藥、散步這類日常提醒，累積成週目標或月目標。長輩按讀取只代表看到這張卡；要等你記下「做到了」，進度才會前進。</p>
+                </div>
+
+                <section class="modern-card" id="planCard" aria-label="方案">
+                  <h4>方案</h4>
+                  <div class="filter-row" id="planSwitch" role="radiogroup" aria-label="入門版或進階版">
+                    <button type="button" class="filter-chip active" data-plan="free" role="radio" aria-checked="true">入門版</button>
+                    <button type="button" class="filter-chip" data-plan="plus" role="radio" aria-checked="false">進階版 · 訂閱</button>
+                  </div>
+                  <div class="plan-grid">
+                    <article class="plan-tier is-current" id="planTierFree">
+                      <strong>入門版</strong>
+                      <p>週目標、月目標，以及黑、紅、白、黃文字進度卡。</p>
+                    </article>
+                    <article class="plan-tier" id="planTierPlus">
+                      <strong>進階版 · 訂閱</strong>
+                      <p>多出 AI 鼓勵圖卡：黃標、進度格與一句鼓勵。原型用內建圖庫模擬，不連外網，也不需要金鑰。</p>
+                    </article>
+                  </div>
+                  <p class="font-note" id="planNote">簡報可直接切換方案，不會扣款。</p>
+                </section>
+
+                <section class="modern-card">
+                  <h4>建立目標</h4>
+                  <p class="font-note">點一下即可建立。簡報範例會放進「喝水 4／7」與「散步 3／12」，方便直接看到進度差。</p>
+                  <div class="goal-preset-list" id="goalPresetList"></div>
+                  <button type="button" id="btnGoalDemo" class="btn-ghost btn-block">放入簡報範例</button>
+                  <form id="goalForm" class="goal-form" autocomplete="off">
+                    <label class="studio-label" for="goalTitle">目標名稱</label>
+                    <input type="text" id="goalTitle" class="modern-input" maxlength="24" placeholder="例如：下午喝茶" autocomplete="off">
+                    <div class="filter-row" id="goalPeriodSwitch" role="radiogroup" aria-label="週目標或月目標">
+                      <button type="button" class="filter-chip active" data-goal-period="week" role="radio" aria-checked="true">週目標</button>
+                      <button type="button" class="filter-chip" data-goal-period="month" role="radio" aria-checked="false">月目標</button>
+                    </div>
+                    <label class="studio-label" for="goalTarget">本期要完成幾次</label>
+                    <input type="number" id="goalTarget" class="modern-input" min="1" max="31" step="1" value="7">
+                    <p class="sub-label" id="goalIconLabel">紙上圖示</p>
+                    <div class="goal-icon-picker" id="goalIconPicker" role="radiogroup" aria-labelledby="goalIconLabel"></div>
+                    <button type="submit" class="btn-solid-primary btn-block">建立這個目標</button>
+                  </form>
+                </section>
+
+                <div id="goalList" class="goal-list"></div>
+
+                <section class="modern-card" id="goalDigestCard">
+                  <h4>定期整理</h4>
+                  <p class="font-note">把目前這台裝置的目標進度合成一張回饋卡，送到電子紙。開啟後，分頁開著且台北時間走到週日 20:00，會自動送出一次；關掉分頁不會補送。</p>
+                  <button type="button" id="btnGoalDigestToggle" class="filter-chip" aria-pressed="false">每週日 20:00 自動整理</button>
+                  <button type="button" id="btnGoalDigest" class="btn-solid-primary btn-block">整理進度並送到紙上</button>
+                  <p class="goal-paper-caption" id="goalDigestCaption">回饋卡預覽</p>
+                  <div class="sent-layout-preview goal-paper" id="goalDigestPreview"></div>
+                </section>
+              </div>
+
+              <!-- 分頁 5：設定 -->
               <div id="tab-settings" class="tab-content">
                 <div class="modern-card" id="familyCard">
                   <h4>目前的家庭</h4>
@@ -450,6 +529,7 @@
             <button type="button" class="nav-tab-item active" data-tab="tab-designer" aria-current="page">留言卡</button>
             <button type="button" class="nav-tab-item" data-tab="tab-sent">已發送</button>
             <button type="button" class="nav-tab-item" data-tab="tab-drawer">訊息抽屜</button>
+            <button type="button" class="nav-tab-item" data-tab="tab-goals">目標</button>
             <button type="button" class="nav-tab-item" data-tab="tab-settings">設定</button>
           </nav>
           <div class="phone-home-indicator" aria-hidden="true"></div>
@@ -466,9 +546,15 @@
             <h3 id="device-heading">客廳電子紙</h3>
             <p class="tag-meta">5.65 吋面板　600×448　橫向</p>
           </div>
-          <div class="rtc-timer-capsule">
-            <span class="rtc-label">未觸碰時的檢查</span>
-            <span class="rtc-clock" id="pollCountdown">03:00</span>
+          <div class="showcase-meters">
+            <div class="rtc-timer-capsule" id="shellPowerCapsule">
+              <span class="rtc-label">裝置電量</span>
+              <span class="rtc-clock" id="shellPowerText">82%</span>
+            </div>
+            <div class="rtc-timer-capsule">
+              <span class="rtc-label">未觸碰時的檢查</span>
+              <span class="rtc-clock" id="pollCountdown">03:00</span>
+            </div>
           </div>
         </div>
 
@@ -548,6 +634,6 @@
       </section>
     </main>
   </div>
-  <script src="app.js?v=10.1"></script>
+  <script src="app.js?v=11.0"></script>
 </body>
 </html>
