@@ -21,9 +21,9 @@ test("全站套用 E-Care 暖紙深綠配色，留言卡預覽置頂且工具列
   const sendBtnBg = await page.locator("#btnSendBottom").evaluate((el) => getComputedStyle(el).backgroundColor);
   expect(sendBtnBg).toBe("rgb(31, 74, 60)");
 
-  // 檢查 4 個底部導覽分頁完整存在
+  // 檢查底部導覽分頁完整存在
   const navLabels = await page.locator("#appNav .nav-tab-item").allInnerTexts();
-  expect(navLabels).toEqual(["留言卡", "已發送", "訊息抽屜", "設定"]);
+  expect(navLabels).toEqual(["留言卡", "已發送", "訊息抽屜", "目標", "設定"]);
 
   // 檢查預覽畫布在上方、工具列在下方
   const canvasBox = await page.locator("#paintCanvasFrame").boundingBox();

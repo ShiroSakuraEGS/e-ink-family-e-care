@@ -13,6 +13,25 @@ const POLL_INTERVAL_SECONDS = 180;
 const REFRESH_DURATION_MS = 10000;
 const DEFAULT_DEVICE_NAME = "客廳電子紙";
 const WEEKDAY_NAMES = { 1: "一", 2: "二", 3: "三", 4: "四", 5: "五", 6: "六", 7: "日" };
+const BATTERY_FULL_DAYS = 40;
+const BATTERY_REFRESH_DRAIN = 3;
+const BATTERY_DEFAULT_PERCENT = 82;
+const BATTERY_LOW = 20;
+const BATTERY_CRITICAL = 8;
+
+const GOAL_PRESETS = [
+  { key: "water-week", title: "每天喝一杯水", period: "week", target: 7, iconId: "water" },
+  { key: "pill-week", title: "按時服藥", period: "week", target: 7, iconId: "pill" },
+  { key: "walk-month", title: "出門散步", period: "month", target: 12, iconId: "walk" },
+  { key: "clinic-month", title: "回診準備", period: "month", target: 1, iconId: "clinic" }
+];
+
+const PLUS_LINES = [
+  "你一直在好好照顧自己，這張卡是專屬於你的鼓勵。",
+  "慢慢來就很好。每完成一次，離目標就更近一點。",
+  "今天的一小步，會累積成這個月的安心。",
+  "謝謝你願意為自己做這件事。"
+];
 
 const PAPER = {
   black: "#111827",
@@ -77,7 +96,10 @@ function defaultDevice(overrides = {}) {
     wifiSsid: typeof overrides.wifiSsid === "string" ? overrides.wifiSsid : "",
     lastDisplayedMessageId: overrides.lastDisplayedMessageId || null,
     pendingMessageId: overrides.pendingMessageId || null,
-    alertedMessageId: overrides.alertedMessageId || null
+    alertedMessageId: overrides.alertedMessageId || null,
+    batteryPercent: overrides.batteryPercent == null ? BATTERY_DEFAULT_PERCENT : overrides.batteryPercent,
+    batteryCharging: !!overrides.batteryCharging,
+    batteryRefreshCount: Number(overrides.batteryRefreshCount) || 0
   };
 }
 
@@ -88,6 +110,12 @@ let device = defaultDevice({ deviceId: "dev_default" });
 let savedWifiSsids = [];
 let messages = [];
 let schedules = [];
+let goals = [];
+let care = { plan: "free", digestEnabled: false, lastDigestWeekByDevice: {} };
+let goalDraftPeriod = "week";
+let goalDraftIcon = "water";
+let chargeTick = 0;
+let goalComposeTimer = null;
 
 let draft = {
   title: "",
@@ -217,6 +245,8 @@ function accountLegacySingleDeviceKey(accountId) { return `ecare_${accountId}_de
 function accountWifiListKey(accountId) { return `ecare_${accountId}_wifi_ssids_v1`; }
 function accountLayoutDraftKey(accountId) { return `ecare_${accountId}_layout_draft_v1`; }
 function accountDrawerFavKey(accountId) { return `ecare_${accountId}_drawer_favs_v1`; }
+function accountGoalsKey(accountId) { return `ecare_${accountId}_goals_v1`; }
+function accountCareKey(accountId) { return `ecare_${accountId}_care_v1`; }
 
 // 同家庭帳號下其他家庭成員寄過的示範紀錄（不影響「已發送」計數，隨時可重發或加入收藏夾）
 const FAMILY_MEMBER_SAMPLES = [
@@ -284,8 +314,16 @@ function sanitizeDevice(raw, fallbackName = DEFAULT_DEVICE_NAME) {
     wifiSsid: typeof cleaned.wifiSsid === "string" ? cleaned.wifiSsid : "",
     lastDisplayedMessageId: cleaned.lastDisplayedMessageId || null,
     pendingMessageId: cleaned.pendingMessageId || null,
-    alertedMessageId: cleaned.alertedMessageId || null
+    alertedMessageId: cleaned.alertedMessageId || null,
+    batteryPercent: readBatteryPercent(cleaned.batteryPercent),
+    batteryCharging: !!cleaned.batteryCharging,
+    batteryRefreshCount: clampNum(cleaned.batteryRefreshCount || 0, 0, 9999)
   };
+}
+
+function readBatteryPercent(value) {
+  if (value == null || value === "") return BATTERY_DEFAULT_PERCENT;
+  return clampNum(Math.round(Number(value)), 0, 100);
 }
 
 function sanitizeSchedule(raw, fallbackDeviceId) {
@@ -378,6 +416,8 @@ function loadAccountData() {
     savedWifiSsids = [];
     messages = [];
     schedules = [];
+    goals = [];
+    care = { plan: "free", digestEnabled: false, lastDigestWeekByDevice: {} };
     return;
   }
   const accountId = session.accountId;
@@ -428,6 +468,12 @@ function loadAccountData() {
   if (msgMigrated) saveMessages();
   saveSchedules();
   saveWifiSsids();
+
+  const parsedGoals = parseJson(localStorage.getItem(accountGoalsKey(accountId)), []);
+  goals = Array.isArray(parsedGoals)
+    ? parsedGoals.map((item) => sanitizeGoal(item, primaryDeviceId)).filter(Boolean)
+    : [];
+  care = sanitizeCare(parseJson(localStorage.getItem(accountCareKey(accountId)), null));
 }
 
 function saveMessages() {
@@ -454,6 +500,20 @@ function saveDevice() {
 function saveWifiSsids() {
   if (!session) return;
   localStorage.setItem(accountWifiListKey(session.accountId), JSON.stringify(savedWifiSsids.slice(0, 8)));
+}
+
+function saveGoals() {
+  if (!session) return;
+  localStorage.setItem(accountGoalsKey(session.accountId), JSON.stringify(goals));
+}
+
+function saveCare() {
+  if (!session) return;
+  localStorage.setItem(accountCareKey(session.accountId), JSON.stringify({
+    plan: care.plan === "plus" ? "plus" : "free",
+    digestEnabled: !!care.digestEnabled,
+    lastDigestWeekByDevice: care.lastDigestWeekByDevice || {}
+  }));
 }
 
 function rememberWifiSsid(ssid) {
@@ -580,7 +640,9 @@ function makeMessage(fields) {
     confirmedAt: null,
     origin: fields.origin === "schedule" ? "schedule" : "quick",
     folder: null,
-    layout
+    layout,
+    goalId: fields.goalId ? String(fields.goalId) : null,
+    cardKind: ["goal", "plus-goal", "digest", "plus-digest"].includes(fields.cardKind) ? fields.cardKind : null
   };
 }
 
@@ -725,8 +787,137 @@ function updateClock() {
   if (taipei) taipei.textContent = now.stamp;
 }
 
+function canRefreshPaper() {
+  if (!session) return true;
+  if (device.batteryCharging) return true;
+  return readBatteryPercent(device.batteryPercent) > 0;
+}
+
+function batteryDaysCopy(percent, charging) {
+  if (charging) return "充電中，續航天數暫停計算";
+  if (percent <= 0) return "需要充電後才能再刷新";
+  if (percent < 3) return "剩餘不到 1 天";
+  const days = Math.max(1, Math.round((percent / 100) * BATTERY_FULL_DAYS));
+  return `約可再用 ${days} 天`;
+}
+
+function powerTone(percent, charging) {
+  if (charging) return "charging";
+  if (percent <= 0) return "empty";
+  if (percent <= BATTERY_CRITICAL) return "critical";
+  if (percent <= BATTERY_LOW) return "low";
+  return "healthy";
+}
+
+function consumeRefreshPower() {
+  if (!session) return;
+  device.batteryRefreshCount = clampNum((device.batteryRefreshCount || 0) + 1, 0, 9999);
+  if (device.batteryCharging) {
+    saveDevice();
+    renderPower();
+    logSim("紙面刷新：充電中，耗電由 Type-C 補充，電量沒有下降。");
+    return;
+  }
+  const next = Math.max(0, readBatteryPercent(device.batteryPercent) - BATTERY_REFRESH_DRAIN);
+  device.batteryPercent = next;
+  saveDevice();
+  renderPower();
+  logSim(`紙面刷新耗電：剩餘 ${next}%。3 分鐘檢查幾乎不耗電。`);
+}
+
+function renderPower() {
+  const card = document.getElementById("devicePowerCard");
+  const title = document.getElementById("powerTitle");
+  const detail = document.getElementById("powerDetail");
+  const badge = document.getElementById("powerBadge");
+  const note = document.getElementById("powerNote");
+  const meter = document.getElementById("powerMeter");
+  const fill = document.getElementById("powerMeterFill");
+  const glyph = document.getElementById("powerGlyphFill");
+  const shell = document.getElementById("shellPowerCapsule");
+  const shellText = document.getElementById("shellPowerText");
+  const percent = session ? readBatteryPercent(device.batteryPercent) : BATTERY_DEFAULT_PERCENT;
+  const charging = !!(session && device.batteryCharging);
+  const tone = powerTone(percent, charging);
+  const name = session ? device.name : DEFAULT_DEVICE_NAME;
+  const refreshCount = session ? (device.batteryRefreshCount || 0) : 0;
+  const titles = {
+    healthy: `${name} · 電量 ${percent}%`,
+    low: `${name} · 電量偏低 ${percent}%`,
+    critical: `${name} · 請盡快充電 ${percent}%`,
+    empty: `${name} · 電量已用盡`,
+    charging: `${name} · 充電中 ${percent}%`
+  };
+  const details = {
+    healthy: `${batteryDaysCopy(percent, false)} · 深度睡眠中`,
+    low: `請提醒長輩接上 Type-C。${batteryDaysCopy(percent, false)}`,
+    critical: "紙面還留著上一則，但再刷新幾次就可能無法完成。請盡快充電。",
+    empty: "紙面停在最後一則。待讀訊息仍留在手機，充好電後按讀取才會更新。",
+    charging: percent <= BATTERY_LOW
+      ? "已接上 Type-C，電量仍偏低，請繼續充電。"
+      : "已接上 Type-C，電量會慢慢回升。"
+  };
+  const badges = { healthy: "充足", low: "偏低", critical: "請充電", empty: "沒電", charging: "充電中" };
+  if (title) title.textContent = titles[tone];
+  if (detail) detail.textContent = details[tone];
+  if (badge) badge.textContent = badges[tone];
+  if (note) {
+    note.textContent = `350mAh 鋰電池。深度睡眠時幾乎不耗電，每 3 分鐘醒來檢查也只花一下下。按讀取刷新紙面一次大約用掉 ${BATTERY_REFRESH_DRAIN}%。本次充電後已刷新 ${refreshCount} 次。滿電約可待機 30～45 天。`;
+  }
+  if (meter) meter.setAttribute("aria-valuenow", String(percent));
+  if (fill) fill.style.width = `${percent}%`;
+  if (glyph) glyph.style.width = `${Math.max(percent, percent === 0 ? 0 : 8)}%`;
+  if (card) {
+    card.classList.toggle("is-low", tone === "low");
+    card.classList.toggle("is-critical", tone === "critical");
+    card.classList.toggle("is-empty", tone === "empty");
+    card.classList.toggle("is-charging", tone === "charging");
+  }
+  document.querySelectorAll("[data-power-preset]").forEach((button) => {
+    const on = button.dataset.powerPreset === (charging ? "charging" : (tone === "healthy" ? "healthy" : "low"));
+    button.classList.toggle("active", on);
+    button.setAttribute("aria-pressed", on ? "true" : "false");
+  });
+  if (shell) {
+    shell.classList.toggle("is-low", tone === "low");
+    shell.classList.toggle("is-critical", tone === "critical");
+    shell.classList.toggle("is-empty", tone === "empty");
+    shell.classList.toggle("is-charging", tone === "charging");
+  }
+  if (shellText) {
+    if (!session) shellText.textContent = "—";
+    else if (charging) shellText.textContent = `充電 ${percent}%`;
+    else if (tone === "empty") shellText.textContent = "沒電";
+    else if (tone === "low" || tone === "critical") shellText.textContent = `偏低 ${percent}%`;
+    else shellText.textContent = `${percent}%`;
+  }
+}
+
+function setPowerPreset(preset) {
+  if (!session) return;
+  if (preset === "low") {
+    device.batteryPercent = 14;
+    device.batteryCharging = false;
+    notify("已切到低電量。請看橘色提醒，並協助長輩用 Type-C 充電。");
+  } else if (preset === "charging") {
+    device.batteryCharging = true;
+    if (readBatteryPercent(device.batteryPercent) < 20 || readBatteryPercent(device.batteryPercent) > 96) {
+      device.batteryPercent = 64;
+    }
+    notify("已切到充電中。電量會慢慢回升。");
+  } else {
+    device.batteryPercent = BATTERY_DEFAULT_PERCENT;
+    device.batteryCharging = false;
+    notify("已切回充足電量，可對照低電量提醒。");
+  }
+  saveDevice();
+  renderPower();
+  logSim(`簡報電量示範：${preset}，目前 ${device.batteryPercent}%。`);
+}
+
 // 更新頂部裝置名稱、Wi-Fi 膠囊與狀態橫幅
 function updateBanner() {
+  renderPower();
   const title = document.getElementById("modeBannerTitle");
   const detail = document.getElementById("modeBannerDetail");
   const pill = document.getElementById("appConnStatus");
@@ -860,6 +1051,13 @@ function fitBody(bodyEl, chosen) {
 }
 
 function refreshPaper(message) {
+  if (!canRefreshPaper()) {
+    notify("電子紙電量已用盡，無法刷新紙面。請提醒長輩用 Type-C 充電。");
+    logSim("刷新取消：電量 0%。");
+    renderPower();
+    return;
+  }
+  consumeRefreshPower();
   const overlay = document.getElementById("refreshOverlay");
   const word = document.getElementById("refreshWord");
   const button = document.getElementById("btnDeviceRead");
@@ -911,6 +1109,15 @@ function runBackgroundCheck(options = {}) {
     if (result) result.textContent = "沒有新訊息";
     logSim("背景檢查：沒有新訊息。");
     return "none";
+  }
+  if (!canRefreshPaper()) {
+    device.pendingMessageId = incoming.id;
+    saveDevice();
+    if (result) result.textContent = "電量不足，沒有換紙";
+    logSim("背景檢查：電量已用盡，沒有亮燈、也沒有刷新。");
+    if (!options.quiet) notify("電子紙電量已用盡，無法刷新紙面。請提醒長輩用 Type-C 充電。");
+    updateBanner();
+    return "nobattery";
   }
   if (device.alertedMessageId === incoming.id) {
     device.pendingMessageId = incoming.id;
@@ -970,6 +1177,12 @@ function pressRead() {
   }
   const prefix = deviceReadPrefix();
   const incoming = latestIncoming();
+  if (incoming && !canRefreshPaper()) {
+    notify("電子紙電量已用盡，無法刷新紙面。請提醒長輩用 Type-C 充電。");
+    logSim("讀取失敗：電量 0%。");
+    renderPower();
+    return "nobattery";
+  }
   if (incoming) {
     const now = new Date().toISOString();
     incoming.readAt = now;
@@ -982,6 +1195,7 @@ function pressRead() {
     saveDevice();
     refreshPaper(incoming);
     renderSent();
+    renderGoals();
     updateBanner();
     openIsland(`${prefix}已讀取`, `${taipeiParts().hm} 紙面已換成新的一則`);
     notify(`${prefix}已讀取`);
@@ -995,6 +1209,7 @@ function pressRead() {
     if (!current.displayedAt) current.displayedAt = current.readAt || current.confirmedAt;
     saveMessages();
     renderSent();
+    renderGoals();
     updateBanner();
     openIsland(`${prefix}已確定收到`, "紙面維持這一則");
     notify(`${prefix}已確定收到`);
@@ -1215,12 +1430,15 @@ function checkSchedules(rawNow = taipeiParts()) {
       }
     }
   });
-  if (!changed) return;
+  const digestSent = maybeFireWeeklyDigest(now);
+  if (!changed && !digestSent) return;
   saveSchedules();
   saveMessages();
   renderSent();
+  renderGoals();
   updateBanner();
-  logSim("排程到點，已產生一則雲端待讀訊息。");
+  if (digestSent && !changed) logSim("週日 20:00，已整理目標進度並送出一張回饋卡。");
+  else if (changed) logSim("排程到點，已產生一則雲端待讀訊息。");
   // 若目前裝置已連上 Wi-Fi，立即喚醒板子檢查（上一則已讀就直接顯示＋亮燈響聲；未讀則只亮燈響聲不換紙）
   if (device.wifiConnected) {
     runBackgroundCheck({ quiet: true });
@@ -2344,6 +2562,7 @@ function selectDevice(targetId) {
   renderDevicePickers();
   paintPaper(activeMessages().find((item) => item.id === device.lastDisplayedMessageId) || null);
   renderSent();
+  renderGoals();
   updateBanner();
   restoreLed();
   notify(`已切換操作「${device.name}」。`);
@@ -2412,6 +2631,8 @@ function removeDevice(deviceId) {
   devices = devices.filter((d) => d.deviceId !== deviceId);
   messages = messages.filter((m) => m.deviceId !== deviceId);
   schedules = schedules.filter((s) => s.deviceId !== deviceId);
+  goals = goals.filter((item) => item.deviceId !== deviceId);
+  saveGoals();
   saveMessages();
   saveSchedules();
   if (device.deviceId === deviceId) {
@@ -2423,6 +2644,7 @@ function removeDevice(deviceId) {
   renderDevicePickers();
   paintPaper(activeMessages().find((item) => item.id === device.lastDisplayedMessageId) || null);
   renderSent();
+  renderGoals();
   updateBanner();
   restoreLed();
   notify(`已移除「${target.name}」。`);
@@ -2527,10 +2749,12 @@ function clearCurrentDeviceData() {
   localStorage.removeItem(accountLayoutDraftKey(session.accountId));
   messages = messages.filter((m) => m.deviceId !== device.deviceId);
   schedules = schedules.filter((s) => s.deviceId !== device.deviceId);
+  goals = goals.filter((item) => item.deviceId !== device.deviceId);
   device = sanitizeDevice({ deviceId: device.deviceId, name: device.name }, device.name);
   pollRemaining = POLL_INTERVAL_SECONDS;
   saveMessages();
   saveSchedules();
+  saveGoals();
   saveDevice();
   setLed(false);
   paintPaper(null);
@@ -2538,6 +2762,7 @@ function clearCurrentDeviceData() {
   syncWifiForm();
   renderDevicePickers();
   renderSent();
+  renderGoals();
   renderPoll();
   updateBanner();
   notify("目前裝置的本機資料已清空。");
@@ -2556,6 +2781,8 @@ function clearAllFamilies() {
   savedWifiSsids = [];
   messages = [];
   schedules = [];
+  goals = [];
+  care = { plan: "free", digestEnabled: false, lastDigestWeekByDevice: {} };
   pollRemaining = POLL_INTERVAL_SECONDS;
   setLed(false);
   resetComposer();
@@ -2574,6 +2801,598 @@ function resetSentFilter() {
   });
 }
 
+function sanitizeCare(raw) {
+  const source = raw && typeof raw === "object" ? raw : {};
+  const map = {};
+  const rawMap = source.lastDigestWeekByDevice;
+  if (rawMap && typeof rawMap === "object") {
+    Object.keys(rawMap).forEach((key) => {
+      const value = rawMap[key];
+      if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value)) map[String(key)] = value;
+    });
+  }
+  return {
+    plan: source.plan === "plus" ? "plus" : "free",
+    digestEnabled: !!source.digestEnabled,
+    lastDigestWeekByDevice: map
+  };
+}
+
+function sanitizeGoal(raw, fallbackDeviceId) {
+  if (!raw || typeof raw !== "object") return null;
+  const title = withoutEmoji(raw.title || "").trim().slice(0, 24);
+  if (!title) return null;
+  const period = raw.period === "month" ? "month" : "week";
+  const iconId = ICONS.some((icon) => icon.id === raw.iconId) ? raw.iconId : "heart";
+  const logs = Array.isArray(raw.logs) ? raw.logs.filter((log) => log && /^\d{4}-\d{2}-\d{2}$/.test(String(log.date || ""))).slice(0, 400).map((log) => ({
+    at: String(log.at || new Date().toISOString()),
+    date: String(log.date),
+    source: log.source === "ack" || log.source === "demo" ? log.source : "noted",
+    messageId: log.messageId ? String(log.messageId) : ""
+  })) : [];
+  return {
+    id: String(raw.id || newId()),
+    deviceId: String(raw.deviceId || fallbackDeviceId),
+    title,
+    period,
+    target: clampNum(raw.target || 1, 1, 31),
+    unit: "次",
+    iconId,
+    logs,
+    createdAt: raw.createdAt || new Date().toISOString()
+  };
+}
+
+function activeGoals() {
+  if (!session) return [];
+  return goals.filter((item) => item.deviceId === device.deviceId);
+}
+
+function shiftDate(dateStr, days) {
+  const [y, m, d] = String(dateStr || "2026-01-01").split("-").map(Number);
+  const utc = new Date(Date.UTC(y || 2026, (m || 1) - 1, (d || 1) + days));
+  const yy = utc.getUTCFullYear();
+  const mm = String(utc.getUTCMonth() + 1).padStart(2, "0");
+  const dd = String(utc.getUTCDate()).padStart(2, "0");
+  return `${yy}-${mm}-${dd}`;
+}
+
+function periodRange(period, now = taipeiParts()) {
+  if (period === "month") {
+    const month = now.date.slice(0, 7);
+    return {
+      start: `${month}-01`,
+      end: `${month}-${String(now.lastDayOfMonth).padStart(2, "0")}`,
+      label: `${Number(now.date.slice(5, 7))} 月`
+    };
+  }
+  const start = shiftDate(now.date, 1 - now.isoWeekday);
+  return { start, end: shiftDate(start, 6), label: "本週" };
+}
+
+function goalCount(goal, now = taipeiParts()) {
+  const range = periodRange(goal.period, now);
+  return (goal.logs || []).filter((log) => log.date >= range.start && log.date <= range.end).length;
+}
+
+function goalFeedback(goal, count) {
+  const left = Math.max(0, goal.target - count);
+  if (count <= 0) return "這期才開始。今天完成一次，就是往目標走近的一步。";
+  if (count >= goal.target) return "這期已經達標。謝謝你照顧自己，下期再一起慢慢來。";
+  if (count * 2 >= goal.target) return `已經完成一半以上，再 ${left} 次就達標。`;
+  return `目前完成 ${count} 次，再 ${left} 次就更近一點。`;
+}
+
+function pendingGoalAcks(goal) {
+  return activeMessages().filter((item) => {
+    if (item.goalId !== goal.id || !item.confirmedAt) return false;
+    return !(goal.logs || []).some((log) => log.messageId && log.messageId === item.id);
+  });
+}
+
+function goalStatusLine(goal) {
+  const acks = pendingGoalAcks(goal);
+  if (acks.length) return "長輩已看到這張卡，尚未記入「做到了」。";
+  const related = activeMessages()
+    .filter((item) => item.goalId === goal.id)
+    .sort((a, b) => String(a.sentAt).localeCompare(String(b.sentAt)));
+  const latest = related[related.length - 1];
+  if (!latest) return "";
+  if (isDisplayed(latest) && !latest.confirmedAt) return "卡已在紙上。再按一次讀取只代表看到，不會自動記入目標。";
+  if (!isDisplayed(latest)) return "進度卡已送出，等長輩按讀取後才會出現在紙上。";
+  return "";
+}
+
+function inkText(partial) {
+  return {
+    type: "text",
+    text: partial.text,
+    fontId: "noto-sans",
+    fontWeight: partial.fontWeight || 700,
+    fontSize: partial.fontSize || 28,
+    color: partial.color || PAPER.black,
+    align: partial.align || "left",
+    fill: "none",
+    stroke: "none",
+    strokeWidth: 0,
+    x: partial.x,
+    y: partial.y,
+    w: partial.w,
+    h: partial.h
+  };
+}
+
+function inkIcon(iconId, x, y, size) {
+  return {
+    type: "icon",
+    iconId: ICONS.some((icon) => icon.id === iconId) ? iconId : "heart",
+    x,
+    y,
+    w: size,
+    h: size,
+    fill: "none",
+    stroke: "none",
+    strokeWidth: 0
+  };
+}
+
+function progressCells(count, target, x, y, width) {
+  const slots = target <= 12 ? Math.max(1, target) : 10;
+  let filled = 0;
+  if (target <= 12) filled = Math.max(0, Math.min(slots, count));
+  else if (count >= target) filled = slots;
+  else if (count > 0) filled = Math.max(1, Math.round((count / target) * slots));
+  const gap = slots > 8 ? 6 : 8;
+  const cellW = Math.max(24, Math.floor((width - gap * Math.max(0, slots - 1)) / slots));
+  const cells = [];
+  for (let i = 0; i < slots; i += 1) {
+    const on = i < filled;
+    cells.push({
+      type: "roundRect",
+      x: x + i * (cellW + gap),
+      y,
+      w: cellW,
+      h: 26,
+      fill: on ? PAPER.black : "none",
+      stroke: PAPER.black,
+      strokeWidth: on ? 0 : 3
+    });
+  }
+  return cells;
+}
+
+function freeGoalLayout(goal, count, feedback) {
+  return {
+    elements: [
+      inkText({ text: goal.period === "month" ? "月目標" : "週目標", x: 20, y: 12, w: 240, h: 36, fontSize: 22, color: PAPER.red }),
+      inkText({ text: goal.title, x: 20, y: 52, w: 420, h: 70, fontSize: 40 }),
+      inkIcon(goal.iconId, 470, 36, 104),
+      inkText({ text: `${count} / ${goal.target} 次`, x: 20, y: 140, w: 560, h: 72, fontSize: 48, color: PAPER.red }),
+      inkText({ text: feedback, x: 20, y: 230, w: 560, h: 120, fontSize: 28, fontWeight: 400 })
+    ]
+  };
+}
+
+function plusGoalLayout(goal, count, feedback) {
+  return {
+    elements: [
+      { type: "rect", x: 0, y: 0, w: 600, h: 74, fill: PAPER.yellow, stroke: "none", strokeWidth: 0 },
+      inkText({ text: "專屬鼓勵", x: 16, y: 6, w: 240, h: 28, fontSize: 20 }),
+      inkText({ text: goal.title, x: 16, y: 32, w: 430, h: 38, fontSize: 30 }),
+      inkText({ text: `${count} / ${goal.target}`, x: 16, y: 88, w: 340, h: 64, fontSize: 48, color: PAPER.red }),
+      inkIcon(goal.iconId, 468, 86, 108),
+      ...progressCells(count, goal.target, 16, 166, 430),
+      inkText({ text: PLUS_LINES[count % PLUS_LINES.length], x: 16, y: 206, w: 568, h: 70, fontSize: 24, fontWeight: 400 }),
+      inkText({ text: feedback, x: 16, y: 284, w: 568, h: 76, fontSize: 26 })
+    ]
+  };
+}
+
+function digestLines(list, now) {
+  return list.slice(0, 3).map((goal) => {
+    const count = goalCount(goal, now);
+    const tag = goal.period === "month" ? "月" : "週";
+    return `${tag} · ${goal.title} ${count}/${goal.target}`;
+  });
+}
+
+function digestClosing(list, now) {
+  const pending = list
+    .map((goal) => ({ goal, left: goal.target - goalCount(goal, now) }))
+    .filter((item) => item.left > 0)
+    .sort((a, b) => a.left - b.left);
+  if (!pending.length) return "這期的目標都達標了。謝謝你照顧自己。";
+  return `下一步：${pending[0].goal.title} 再 ${pending[0].left} 次。`;
+}
+
+function digestLayout(list, now, plus) {
+  const lines = digestLines(list, now);
+  const closing = digestClosing(list, now);
+  const extra = list.length > 3 ? `還有 ${list.length - 3} 項目標` : "";
+  if (!plus) {
+    const elements = [
+      inkText({ text: "本期回饋", x: 20, y: 12, w: 280, h: 36, fontSize: 22, color: PAPER.red }),
+      inkIcon("heart", 480, 12, 88)
+    ];
+    lines.forEach((line, index) => {
+      elements.push(inkText({ text: line, x: 20, y: 62 + index * 48, w: 440, h: 44, fontSize: 26 }));
+    });
+    let y = 62 + lines.length * 48 + 8;
+    if (extra) {
+      elements.push(inkText({ text: extra, x: 20, y, w: 560, h: 36, fontSize: 22, fontWeight: 400 }));
+      y += 40;
+    }
+    elements.push(inkText({ text: closing, x: 20, y: Math.min(y, 300), w: 560, h: 64, fontSize: 26, fontWeight: 400 }));
+    return { elements };
+  }
+  const elements = [
+    { type: "rect", x: 0, y: 0, w: 600, h: 74, fill: PAPER.yellow, stroke: "none", strokeWidth: 0 },
+    inkText({ text: "專屬鼓勵", x: 16, y: 6, w: 240, h: 28, fontSize: 20 }),
+    inkText({ text: "本期回饋", x: 16, y: 32, w: 420, h: 36, fontSize: 30 }),
+    inkIcon("heart", 478, 90, 96)
+  ];
+  lines.forEach((line, index) => {
+    elements.push(inkText({ text: line, x: 16, y: 92 + index * 42, w: 440, h: 40, fontSize: 24 }));
+  });
+  if (extra) elements.push(inkText({ text: extra, x: 16, y: 220, w: 440, h: 32, fontSize: 20, fontWeight: 400 }));
+  elements.push(inkText({ text: PLUS_LINES[list.length % PLUS_LINES.length], x: 16, y: 252, w: 568, h: 52, fontSize: 22, fontWeight: 400 }));
+  elements.push(inkText({ text: closing, x: 16, y: 312, w: 568, h: 52, fontSize: 24 }));
+  return { elements };
+}
+
+function goalCardLayout(goal, now = taipeiParts()) {
+  const count = goalCount(goal, now);
+  const feedback = goalFeedback(goal, count);
+  const plus = care.plan === "plus";
+  return {
+    count,
+    feedback,
+    plus,
+    layout: plus ? plusGoalLayout(goal, count, feedback) : freeGoalLayout(goal, count, feedback),
+    cardKind: plus ? "plus-goal" : "goal"
+  };
+}
+
+function queueGoalMessage(fields, doneText) {
+  if (!session) {
+    notify("請先進入一個家庭。");
+    return;
+  }
+  const deliver = () => {
+    goalComposeTimer = null;
+    const message = makeMessage(fields);
+    if (!message.body && !(message.layout && layoutHasContent(message.layout))) {
+      notify("這張卡沒有內容，沒有送出。");
+      return;
+    }
+    messages.push(message);
+    saveMessages();
+    renderSent();
+    renderGoals();
+    updateBanner();
+    notify(doneText);
+    logSim(doneText);
+  };
+  const plus = String(fields.cardKind || "").startsWith("plus");
+  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (!plus || reduce) {
+    deliver();
+    return;
+  }
+  if (goalComposeTimer) return;
+  notify("正在從內建圖庫為長輩排專屬鼓勵圖卡…");
+  goalComposeTimer = window.setTimeout(deliver, 700);
+}
+
+function sendGoalCard(goalId) {
+  const goal = activeGoals().find((item) => item.id === goalId);
+  if (!goal) return;
+  const card = goalCardLayout(goal);
+  queueGoalMessage({
+    kind: "layout",
+    title: goal.title,
+    author: "",
+    layout: card.layout,
+    deviceId: device.deviceId,
+    goalId: goal.id,
+    cardKind: card.cardKind
+  }, card.plus
+    ? "已送出進階版鼓勵圖卡。紙面要等按讀取才會更新。"
+    : "已送出目標進度卡。紙面要等按讀取才會更新。");
+}
+
+function sendDigestCard() {
+  const list = activeGoals();
+  if (!list.length) {
+    notify("請先建立至少一個目標，再整理進度。");
+    return;
+  }
+  const plus = care.plan === "plus";
+  queueGoalMessage({
+    kind: "layout",
+    title: "本期目標回饋",
+    author: "",
+    layout: digestLayout(list, taipeiParts(), plus),
+    deviceId: device.deviceId,
+    cardKind: plus ? "plus-digest" : "digest"
+  }, plus
+    ? "已送出進階版回饋圖卡。紙面要等按讀取才會更新。"
+    : "已送出本期回饋卡。紙面要等按讀取才會更新。");
+}
+
+function maybeFireWeeklyDigest(now) {
+  if (!care.digestEnabled || now.isoWeekday !== 7 || now.hm < "20:00") return false;
+  const list = activeGoals();
+  if (!list.length) return false;
+  const weekKey = periodRange("week", now).start;
+  const map = care.lastDigestWeekByDevice || {};
+  if (map[device.deviceId] === weekKey) return false;
+  const plus = care.plan === "plus";
+  const message = makeMessage({
+    kind: "layout",
+    title: "本期目標回饋",
+    author: "",
+    layout: digestLayout(list, now, plus),
+    deviceId: device.deviceId,
+    cardKind: plus ? "plus-digest" : "digest"
+  });
+  if (!message.body && !(message.layout && layoutHasContent(message.layout))) return false;
+  messages.push(message);
+  care.lastDigestWeekByDevice = { ...map, [device.deviceId]: weekKey };
+  saveCare();
+  return true;
+}
+
+function createGoal(spec) {
+  if (!session) {
+    notify("請先進入一個家庭。");
+    return null;
+  }
+  const goal = sanitizeGoal({ ...spec, id: spec.id || newId(), deviceId: device.deviceId }, device.deviceId);
+  if (!goal) {
+    notify("請先寫下目標名稱。");
+    return null;
+  }
+  if (activeGoals().some((item) => item.title === goal.title && item.period === goal.period)) {
+    notify("這台裝置已經有相同的目標。");
+    return null;
+  }
+  goals.push(goal);
+  saveGoals();
+  renderGoals();
+  notify(`已建立${goal.period === "month" ? "月" : "週"}目標「${goal.title}」。`);
+  return goal;
+}
+
+function noteGoalDone(goalId, messageId) {
+  const goal = activeGoals().find((item) => item.id === goalId);
+  if (!goal) return;
+  goal.logs.push({
+    at: new Date().toISOString(),
+    date: taipeiParts().date,
+    source: messageId ? "ack" : "noted",
+    messageId: messageId || ""
+  });
+  saveGoals();
+  renderGoals();
+  notify(`已記下「${goal.title}」。本期 ${goalCount(goal)}／${goal.target} 次。`);
+}
+
+function deleteGoal(goalId) {
+  const goal = activeGoals().find((item) => item.id === goalId);
+  if (!goal) return;
+  if (!confirm(`要刪除目標「${goal.title}」嗎？已送出的紙面卡片會留在已發送。`)) return;
+  goals = goals.filter((item) => item.id !== goalId);
+  saveGoals();
+  renderGoals();
+  notify(`已刪除「${goal.title}」。`);
+}
+
+function fillDemoLogs(period, count) {
+  const now = taipeiParts();
+  const range = periodRange(period, now);
+  const logs = [];
+  let cursor = now.date;
+  while (logs.length < count && cursor >= range.start) {
+    logs.push({ at: new Date().toISOString(), date: cursor, source: "demo", messageId: "" });
+    cursor = shiftDate(cursor, -1);
+  }
+  return logs;
+}
+
+function seedDemoGoals() {
+  if (!session) return;
+  const specs = [
+    { title: "每天喝一杯水", period: "week", target: 7, iconId: "water", count: 4 },
+    { title: "出門散步", period: "month", target: 12, iconId: "walk", count: 3 }
+  ];
+  specs.forEach((spec) => {
+    let goal = activeGoals().find((item) => item.title === spec.title && item.period === spec.period);
+    if (!goal) {
+      goal = sanitizeGoal({ ...spec, deviceId: device.deviceId, logs: [] }, device.deviceId);
+      goals.push(goal);
+    }
+    goal.target = spec.target;
+    goal.iconId = spec.iconId;
+    goal.logs = fillDemoLogs(spec.period, spec.count);
+  });
+  saveGoals();
+  renderGoals();
+  notify("已放入簡報範例：喝水 4／7、散步 3／12。可切換方案後送到紙上。");
+}
+
+function setPlan(plan) {
+  if (!session) return;
+  care.plan = plan === "plus" ? "plus" : "free";
+  saveCare();
+  renderGoals();
+  notify(care.plan === "plus"
+    ? "已切到進階版。送到紙上的會是專屬鼓勵圖卡，仍使用內建圖庫。"
+    : "已切回入門版。送到紙上的是文字進度卡。");
+}
+
+function setDigestEnabled(enabled) {
+  if (!session) return;
+  care.digestEnabled = !!enabled;
+  saveCare();
+  renderGoals();
+  notify(care.digestEnabled
+    ? "已開啟每週日 20:00 自動整理。分頁要開著才會送出。"
+    : "已關閉每週自動整理。仍可手動送到紙上。");
+}
+
+function appendGoalPreview(host, layout) {
+  host.replaceChildren();
+  host.appendChild(buildLayoutSheet(layout, taipeiParts().stamp));
+}
+
+function renderGoals() {
+  const list = document.getElementById("goalList");
+  const digestHost = document.getElementById("goalDigestPreview");
+  const digestCaption = document.getElementById("goalDigestCaption");
+  const planNote = document.getElementById("planNote");
+  const digestToggle = document.getElementById("btnGoalDigestToggle");
+  const plus = care.plan === "plus";
+  document.querySelectorAll("#planSwitch .filter-chip").forEach((button) => {
+    const on = button.dataset.plan === (plus ? "plus" : "free");
+    button.classList.toggle("active", on);
+    button.setAttribute("aria-checked", on ? "true" : "false");
+  });
+  document.getElementById("planTierFree")?.classList.toggle("is-current", !plus);
+  document.getElementById("planTierPlus")?.classList.toggle("is-current", plus);
+  if (planNote) {
+    planNote.textContent = plus
+      ? "進階版的 AI 鼓勵圖卡由內建圖庫排出黃標、進度格與專屬句子。不連外網，也不需要金鑰，也不會扣款。"
+      : "入門版送出四色文字進度卡。切到進階版可看訂閱方案的 AI 鼓勵圖卡。";
+  }
+  if (digestToggle) {
+    digestToggle.classList.toggle("active", !!care.digestEnabled);
+    digestToggle.setAttribute("aria-pressed", care.digestEnabled ? "true" : "false");
+  }
+  if (digestCaption) digestCaption.textContent = plus ? "回饋卡預覽 · 進階版" : "回饋卡預覽 · 入門版";
+  if (digestHost) {
+    const current = activeGoals();
+    if (!session || !current.length) {
+      digestHost.replaceChildren();
+      const empty = document.createElement("p");
+      empty.className = "empty-note";
+      empty.textContent = "建立目標後，這裡會預覽要送到紙上的回饋卡。";
+      digestHost.appendChild(empty);
+    } else {
+      appendGoalPreview(digestHost, digestLayout(current, taipeiParts(), plus));
+    }
+  }
+  if (!list) return;
+  list.replaceChildren();
+  if (!session) return;
+  const current = activeGoals();
+  if (!current.length) {
+    const empty = document.createElement("p");
+    empty.className = "empty-note";
+    empty.textContent = "還沒有目標。可以點上面的喝水、服藥，或放入簡報範例。";
+    list.appendChild(empty);
+    return;
+  }
+  current.forEach((goal) => {
+    const count = goalCount(goal);
+    const card = document.createElement("article");
+    card.className = "goal-card";
+    card.dataset.goalId = goal.id;
+    const head = document.createElement("div");
+    head.className = "goal-card-head";
+    const icon = document.createElement("img");
+    icon.src = `assets/icons/bwry/${goal.iconId}.svg`;
+    icon.alt = "";
+    const text = document.createElement("div");
+    const heading = document.createElement("h4");
+    heading.textContent = goal.title;
+    const meta = document.createElement("p");
+    meta.className = "goal-meta";
+    const range = periodRange(goal.period);
+    meta.textContent = `${goal.period === "month" ? "月目標" : "週目標"} · ${range.label} ${count}／${goal.target} 次`;
+    text.append(heading, meta);
+    head.append(icon, text);
+    const bar = document.createElement("div");
+    bar.className = "goal-bar";
+    if (count >= goal.target) bar.classList.add("is-done");
+    const barFill = document.createElement("span");
+    barFill.style.width = `${Math.max(0, Math.min(100, Math.round((count / goal.target) * 100)))}%`;
+    bar.appendChild(barFill);
+    const feedback = document.createElement("p");
+    feedback.className = "goal-feedback";
+    feedback.textContent = goalFeedback(goal, count);
+    const caption = document.createElement("p");
+    caption.className = "goal-paper-caption";
+    caption.textContent = plus ? "進階版 · AI 鼓勵圖卡" : "入門版 · 文字進度卡";
+    const preview = document.createElement("div");
+    preview.className = "sent-layout-preview goal-paper";
+    appendGoalPreview(preview, goalCardLayout(goal).layout);
+    const status = goalStatusLine(goal);
+    const statusEl = document.createElement("p");
+    statusEl.className = "goal-seen";
+    statusEl.hidden = !status;
+    statusEl.textContent = status;
+    const actions = document.createElement("div");
+    actions.className = "goal-actions";
+    actions.appendChild(actionButton("記下做到了", () => noteGoalDone(goal.id)));
+    const acks = pendingGoalAcks(goal);
+    if (acks.length) {
+      const ack = acks[acks.length - 1];
+      actions.appendChild(actionButton("把這次看到記入做到了", () => noteGoalDone(goal.id, ack.id)));
+    }
+    actions.appendChild(actionButton("送到電子紙", () => sendGoalCard(goal.id)));
+    actions.appendChild(actionButton("刪除", () => deleteGoal(goal.id)));
+    card.append(head, bar, feedback, caption, preview, statusEl, actions);
+    list.appendChild(card);
+  });
+}
+
+function buildGoalPresets() {
+  const host = document.getElementById("goalPresetList");
+  if (!host || host.childElementCount) return;
+  GOAL_PRESETS.forEach((preset) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "filter-chip";
+    button.dataset.goalPreset = preset.key;
+    const periodLabel = preset.period === "month" ? "月目標" : "週目標";
+    button.textContent = `${preset.title} · ${periodLabel} ${preset.target} 次`;
+    button.addEventListener("click", () => createGoal(preset));
+    host.appendChild(button);
+  });
+}
+
+function syncGoalIconPicker() {
+  document.querySelectorAll("#goalIconPicker .icon-btn").forEach((button) => {
+    const on = button.dataset.goalIcon === goalDraftIcon;
+    button.classList.toggle("is-current", on);
+    button.setAttribute("aria-checked", on ? "true" : "false");
+  });
+}
+
+function buildGoalIconPicker() {
+  const host = document.getElementById("goalIconPicker");
+  if (!host || host.childElementCount) return;
+  ICONS.forEach((icon) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "icon-btn";
+    button.dataset.goalIcon = icon.id;
+    button.setAttribute("role", "radio");
+    button.setAttribute("aria-label", icon.label);
+    const img = document.createElement("img");
+    img.src = `assets/icons/bwry/${icon.id}.svg`;
+    img.alt = "";
+    button.appendChild(img);
+    button.addEventListener("click", () => {
+      goalDraftIcon = icon.id;
+      syncGoalIconPicker();
+    });
+    host.appendChild(button);
+  });
+  syncGoalIconPicker();
+}
+
 function showTab(id) {
   closeHeaderPopovers();
   if (session && id !== "tab-designer") saveLayoutDraft();
@@ -2589,6 +3408,7 @@ function showTab(id) {
   if (id === "tab-designer") drawPreview();
   if (id === "tab-sent") renderSent();
   if (id === "tab-drawer") renderDrawer();
+  if (id === "tab-goals") renderGoals();
   if (id === "tab-settings") renderDevicePickers();
 }
 
@@ -2662,11 +3482,13 @@ function setLocked(locked) {
   const nav = document.getElementById("appNav");
   const banner = document.getElementById("modeStatusBanner");
   const header = document.getElementById("appTopHeader");
+  const power = document.getElementById("devicePowerCard");
   if (gate) gate.hidden = !locked;
   if (tabs) tabs.hidden = locked;
   if (nav) nav.hidden = locked;
   if (banner) banner.hidden = locked;
   if (header) header.hidden = locked;
+  if (power) power.hidden = locked;
   if (locked) notify("");
 }
 
@@ -2680,6 +3502,7 @@ function showAuth() {
   showAuthMode("register");
   const screen = document.getElementById("epaperScreen");
   if (screen) screen.setAttribute("aria-label", "電子紙目前是空白的");
+  renderPower();
 }
 
 function enterApp() {
@@ -2693,6 +3516,7 @@ function enterApp() {
   syncWifiForm();
   paintPaper(activeMessages().find((item) => item.id === device.lastDisplayedMessageId) || null);
   renderSent();
+  renderGoals();
   updateBanner();
   restoreLed();
   showCardMode("layout");
@@ -2804,11 +3628,14 @@ function logout() {
   savedWifiSsids = [];
   messages = [];
   schedules = [];
+  goals = [];
+  care = { plan: "free", digestEnabled: false, lastDigestWeekByDevice: {} };
   pollRemaining = POLL_INTERVAL_SECONDS;
   renderPoll();
   resetComposer();
   syncWifiForm();
   showAuth();
+  renderPower();
   logSim("已登出。這個家庭的資料仍留在這台瀏覽器。");
 }
 
@@ -4417,6 +5244,44 @@ function bindEvents() {
   document.getElementById("btnDevPoll")?.addEventListener("click", runBackgroundCheck);
   document.getElementById("btnDevMelody")?.addEventListener("click", playMelody);
   document.getElementById("btnDevClear")?.addEventListener("click", clearCurrentDeviceData);
+  document.querySelectorAll("[data-power-preset]").forEach((button) => {
+    button.addEventListener("click", () => setPowerPreset(button.dataset.powerPreset));
+  });
+  document.getElementById("planSwitch")?.addEventListener("click", (event) => {
+    const button = event.target.closest("button");
+    if (!button || !button.dataset.plan) return;
+    setPlan(button.dataset.plan);
+  });
+  document.getElementById("goalPeriodSwitch")?.addEventListener("click", (event) => {
+    const button = event.target.closest("button");
+    if (!button || !button.dataset.goalPeriod) return;
+    goalDraftPeriod = button.dataset.goalPeriod;
+    document.querySelectorAll("#goalPeriodSwitch .filter-chip").forEach((chip) => {
+      const on = chip === button;
+      chip.classList.toggle("active", on);
+      chip.setAttribute("aria-checked", on ? "true" : "false");
+    });
+  });
+  document.getElementById("goalForm")?.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const title = document.getElementById("goalTitle")?.value || "";
+    const target = document.getElementById("goalTarget")?.value || 7;
+    const created = createGoal({
+      title,
+      period: goalDraftPeriod,
+      target,
+      iconId: goalDraftIcon
+    });
+    if (created) {
+      const field = document.getElementById("goalTitle");
+      if (field) field.value = "";
+    }
+  });
+  document.getElementById("btnGoalDemo")?.addEventListener("click", seedDemoGoals);
+  document.getElementById("btnGoalDigest")?.addEventListener("click", sendDigestCard);
+  document.getElementById("btnGoalDigestToggle")?.addEventListener("click", () => {
+    setDigestEnabled(!care.digestEnabled);
+  });
   window.addEventListener("pointerdown", () => { audioUnlocked = true; unlockAudio(); }, { once: true });
 }
 
@@ -4449,6 +5314,8 @@ function boot() {
   selectedWeekdays = [taipeiParts().isoWeekday];
   syncWeekdayButtons();
   buildIconPicker();
+  buildGoalPresets();
+  buildGoalIconPicker();
   initLayoutEditor();
   initPaint();
   syncFontControls();
@@ -4470,6 +5337,17 @@ function boot() {
     if (pollRemaining <= 0) {
       pollRemaining = POLL_INTERVAL_SECONDS;
       if (session) runBackgroundCheck({ quiet: true });
+    }
+    if (session && device.batteryCharging && readBatteryPercent(device.batteryPercent) < 100) {
+      chargeTick += 1;
+      if (chargeTick >= 8) {
+        chargeTick = 0;
+        device.batteryPercent = Math.min(100, readBatteryPercent(device.batteryPercent) + 1);
+        saveDevice();
+        renderPower();
+      }
+    } else {
+      chargeTick = 0;
     }
     renderPoll();
     updateClock();
