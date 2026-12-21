@@ -144,20 +144,23 @@
               <div class="power-glyph" id="powerGlyph" aria-hidden="true"><i id="powerGlyphFill"></i></div>
               <div class="power-copy">
                 <div class="power-title" id="powerTitle">電子紙電量</div>
-                <div class="power-detail" id="powerDetail">登入後可查看剩餘電量。</div>
+                <div class="power-detail" id="powerDetail" hidden>登入後可查看剩餘電量。</div>
               </div>
               <span class="power-badge" id="powerBadge">充足</span>
             </div>
             <div class="power-meter" id="powerMeter" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="82" aria-label="電子紙剩餘電量百分比">
               <span id="powerMeterFill"></span>
             </div>
-            <p class="power-note" id="powerNote">350mAh。深度睡眠時幾乎不耗電；按讀取刷新紙面才會明顯下降。</p>
-            <div class="power-demo" role="group" aria-label="簡報電量示範">
-              <span class="power-demo-label">簡報示範</span>
-              <button type="button" class="filter-chip" data-power-preset="healthy" aria-pressed="true">充足</button>
-              <button type="button" class="filter-chip" data-power-preset="low" aria-pressed="false">偏低</button>
-              <button type="button" class="filter-chip" data-power-preset="charging" aria-pressed="false">充電中</button>
-            </div>
+            <details class="power-more" id="powerMore">
+              <summary>簡報示範</summary>
+              <p class="power-note" id="powerNote">350mAh。深度睡眠時幾乎不耗電；按讀取刷新紙面才會明顯下降。</p>
+              <div class="power-demo" role="group" aria-label="簡報電量示範">
+                <span class="power-demo-label">簡報示範</span>
+                <button type="button" class="filter-chip" data-power-preset="healthy" aria-pressed="true">充足</button>
+                <button type="button" class="filter-chip" data-power-preset="low" aria-pressed="false">偏低</button>
+                <button type="button" class="filter-chip" data-power-preset="charging" aria-pressed="false">充電中</button>
+              </div>
+            </details>
           </section>
           <p class="app-notice" id="appNotice" role="status" hidden></p>
 
@@ -338,7 +341,7 @@
                       <button type="button" class="filter-chip" data-delivery="repeat" role="radio" aria-checked="false">固定排程</button>
                     </div>
 
-                    <p id="deliveryNowPanel" class="font-note">上一則已讀時板子醒來直接顯示新訊息並亮燈響聲；未讀則只亮燈響聲不換紙。</p>
+                    <p id="deliveryNowPanel" class="font-note">上一則已確定收到時，板子醒來會依送出順序顯示下一則未讀並亮燈響聲；上一則尚未確定收到則只亮燈響聲不換紙。</p>
 
                     <div id="deliveryOncePanel" class="delivery-subpanel" hidden>
                       <div class="split-row">
@@ -431,7 +434,7 @@
               <div id="tab-goals" class="tab-content">
                 <div class="content-header-card">
                   <h3>目標與鼓勵</h3>
-                  <p>把喝水、服藥、散步這類日常提醒，累積成週目標或月目標。長輩按讀取只代表看到這張卡；要等你記下「做到了」，進度才會前進。</p>
+                  <p>把喝水、服藥、散步這類日常提醒，累積成週目標、月目標或自訂天數目標。同一台裝置同時只進行一個目標。長輩點一下讀取只代表看到這張卡；長按才是已確定收到。要等你記下「做到了」，進度才會前進。</p>
                 </div>
 
                 <section class="modern-card" id="planCard" aria-label="方案">
@@ -454,22 +457,29 @@
                 </section>
 
                 <section class="modern-card">
-                  <h4>建立目標</h4>
-                  <p class="font-note">點一下即可建立。簡報範例會放進「喝水 4／7」與「散步 3／12」，方便直接看到進度差。</p>
+                  <h4 id="goalFormHeading">建立目標</h4>
+                  <p class="font-note" id="goalFormNote">同一台裝置同時只能有一個目標。內容最多 60 字，完成次數 1～99。簡報範例會放進目前這一個目標的進度。</p>
                   <div class="goal-preset-list" id="goalPresetList"></div>
                   <button type="button" id="btnGoalDemo" class="btn-ghost btn-block">放入簡報範例</button>
-                  <form id="goalForm" class="goal-form" autocomplete="off">
-                    <label class="studio-label" for="goalTitle">目標名稱</label>
-                    <input type="text" id="goalTitle" class="modern-input" maxlength="24" placeholder="例如：下午喝茶" autocomplete="off">
-                    <div class="filter-row" id="goalPeriodSwitch" role="radiogroup" aria-label="週目標或月目標">
+                  <form id="goalForm" class="goal-form" autocomplete="off" novalidate>
+                    <label class="studio-label" for="goalTitle">目標內容</label>
+                    <input type="text" id="goalTitle" class="modern-input" maxlength="60" placeholder="例如：每天飯後散步 15 分鐘" autocomplete="off">
+                    <p class="label-hint" id="goalTitleHint">最多 60 字，會顯示在目標卡與紙面上。</p>
+                    <div class="filter-row" id="goalPeriodSwitch" role="radiogroup" aria-label="週目標、月目標或自訂天數">
                       <button type="button" class="filter-chip active" data-goal-period="week" role="radio" aria-checked="true">週目標</button>
                       <button type="button" class="filter-chip" data-goal-period="month" role="radio" aria-checked="false">月目標</button>
+                      <button type="button" class="filter-chip" data-goal-period="custom" role="radio" aria-checked="false">自訂天數</button>
                     </div>
-                    <label class="studio-label" for="goalTarget">本期要完成幾次</label>
-                    <input type="number" id="goalTarget" class="modern-input" min="1" max="31" step="1" value="7">
+                    <div id="goalCustomDaysRow" hidden>
+                      <label class="studio-label" for="goalCustomDays">自訂天數（1～90，從建立當日起算）</label>
+                      <input type="number" id="goalCustomDays" class="modern-input" min="1" max="90" step="1" value="14">
+                    </div>
+                    <label class="studio-label" for="goalTarget">要完成幾次</label>
+                    <input type="number" id="goalTarget" class="modern-input" min="1" max="99" step="1" value="7">
                     <p class="sub-label" id="goalIconLabel">紙上圖示</p>
                     <div class="goal-icon-picker" id="goalIconPicker" role="radiogroup" aria-labelledby="goalIconLabel"></div>
-                    <button type="submit" class="btn-solid-primary btn-block">建立這個目標</button>
+                    <button type="submit" id="btnGoalSubmit" class="btn-solid-primary btn-block">建立這個目標</button>
+                    <button type="button" id="btnGoalCancelEdit" class="btn-ghost btn-block" hidden>取消修改</button>
                   </form>
                 </section>
 
@@ -539,7 +549,7 @@
       <section class="device-showcase" aria-labelledby="device-heading">
         <div class="audience-heading">
           <p class="panel-kicker">長輩這一側</p>
-          <p class="panel-lead">上一則已讀時板子醒來直接顯示新訊息並亮燈響聲；上一則未讀則亮燈響聲、按讀取才換紙。</p>
+          <p class="panel-lead">點一下讀取是已讀並換下一則；長按是已確定收到。上一則已確定收到時，背景檢查會依序顯示下一則未讀。</p>
         </div>
         <div class="showcase-header">
           <div>
@@ -588,8 +598,8 @@
                 <p class="bezel-caption">5.65 吋 · 600×448 · 刷新約 10 秒</p>
               </div>
               <div class="shell-side">
-                <button type="button" id="btnDeviceRead" class="read-key">讀取</button>
-                <p class="read-hint">新訊息顯示後按一下即確定收到；有待讀新訊息則換新紙（約 10 秒）。</p>
+                <button type="button" id="btnDeviceRead" class="read-key" aria-label="讀取">讀取</button>
+                <p class="read-hint">點一下是已讀並換下一則；長按約 0.8 秒是已確定收到。換紙約 10 秒。</p>
                 <p class="shell-brand">E-CARE</p>
                 <p class="shell-port">Type-C</p>
               </div>

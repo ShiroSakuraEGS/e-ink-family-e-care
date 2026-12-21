@@ -32,4 +32,14 @@ async function chooseDelivery(page, mode) {
   await page.locator(`#deliveryModeSelector button[data-delivery='${mode}']`).click();
 }
 
-module.exports = { writeOnCanvas, editFirstText, chooseDelivery };
+async function longPressRead(page, holdMs = 900) {
+  const button = page.locator("#btnDeviceRead");
+  await button.scrollIntoViewIfNeeded();
+  const box = await button.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.waitForTimeout(holdMs);
+  await page.mouse.up();
+}
+
+module.exports = { writeOnCanvas, editFirstText, chooseDelivery, longPressRead };

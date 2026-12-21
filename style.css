@@ -1071,7 +1071,7 @@ select:focus-visible {
   font-weight: 700;
   text-align: center;
   line-height: 1.45;
-  max-width: 9em;
+  max-width: 12em;
 }
 
 .preview-note,
@@ -1863,6 +1863,15 @@ textarea.layout-text:focus {
 .read-key:disabled {
   opacity: 0.55;
 }
+.read-key {
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.read-key.is-holding {
+  outline: 3px solid #F6E7A8;
+  outline-offset: 2px;
+}
 
 .refresh-overlay {
   position: absolute;
@@ -2454,14 +2463,14 @@ select:focus-visible {
 /* 電子紙電量（固定在手機訊息橫幅下方） */
 .device-power-card {
   margin: 10px 14px 0;
-  padding: 12px;
+  padding: 10px 12px;
   border-radius: 14px;
   border: 1px solid var(--border);
   background: var(--bg-surface);
   color: var(--text-main);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
 }
 .power-main {
   display: flex;
@@ -2483,8 +2492,27 @@ select:focus-visible {
   font-size: 12px;
   line-height: 1.45;
 }
+.power-detail[hidden] {
+  display: none;
+}
 .power-note {
+  margin: 0 0 8px;
+}
+.power-more {
   margin: 0;
+}
+.power-more > summary {
+  cursor: pointer;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 700;
+  list-style-position: inside;
+  padding-left: 2px;
+}
+.power-more[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 .power-badge {
   flex: none;
@@ -2522,7 +2550,7 @@ select:focus-visible {
   background: var(--brand-green);
 }
 .power-meter {
-  height: 8px;
+  height: 6px;
   border-radius: 999px;
   background: #E7E0D6;
   overflow: hidden;
@@ -2710,6 +2738,14 @@ select:focus-visible {
 .goal-card h4 {
   color: var(--brand-green);
   margin-bottom: 2px;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+}
+.goal-card-head > div {
+  min-width: 0;
+}
+#goalCustomDaysRow {
+  margin-top: 8px;
 }
 .goal-meta,
 .goal-feedback,

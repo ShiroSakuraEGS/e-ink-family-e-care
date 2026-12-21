@@ -1,6 +1,6 @@
 const { test, expect } = require("@playwright/test");
 const fs = require("fs");
-const { writeOnCanvas, chooseDelivery } = require("./helpers");
+const { writeOnCanvas, chooseDelivery, longPressRead } = require("./helpers");
 
 async function skipSplash(page) {
   await page.locator("#btnSkipSplash").click({ timeout: 1000 }).catch(() => {});
@@ -330,6 +330,9 @@ test("已發送、已顯示、已確定收到會依序前進", async ({ page }) 
 
   const beforePaper = (await page.locator("#epaperContent").innerText()).replace(/\s+/g, "");
   await page.locator("#btnDeviceRead").click();
+  await expect(page.locator("#appNotice")).toHaveText("沒有下一則。紙面維持原樣。");
+  await expectStage(page, "今天記得喝水", "displayed");
+  await longPressRead(page);
   await expect(page.locator("#appNotice")).toHaveText("客廳已確定收到");
   await expect(page.locator("#diTitle")).toHaveText("客廳已確定收到");
   const afterPaper = (await page.locator("#epaperContent").innerText()).replace(/\s+/g, "");
@@ -373,6 +376,41 @@ test("已顯示後若有新訊息，按讀取不會把舊則標成已確定收�
   expect(second.confirmedAt).toBeFalsy();
 });
 
+test("連續兩則未讀時，點一下依送出順序先顯示較早那一則", async ({ page }) => {
+  await openLoggedOut(page);
+  await register(page, "順序家");
+  await connectWifi(page);
+  await sendBody(page, "先送的甲");
+  await sendBody(page, "後送的乙");
+  await page.locator("#btnDeviceRead").click();
+  await expect(page.locator("#epaperContent")).toContainText("先送的甲");
+  await expect(page.locator("#epaperContent")).not.toContainText("後送的乙");
+  await expectStage(page, "先送的甲", "displayed");
+  await expectStage(page, "後送的乙", "sent");
+  await page.locator("#btnDeviceRead").click();
+  await expect(page.locator("#epaperContent")).toContainText("後送的乙");
+  await expectStage(page, "後送的乙", "displayed");
+  await expectStage(page, "先送的甲", "displayed");
+});
+
+test("長按讀取是已確定收到，放開後不會再觸發點一下", async ({ page }) => {
+  await openLoggedOut(page);
+  await register(page, "長按家");
+  await connectWifi(page);
+  await sendBody(page, "先看這則");
+  await sendBody(page, "下一則還在等");
+  await page.locator("#btnDeviceRead").click();
+  await expect(page.locator("#epaperContent")).toContainText("先看這則");
+  await longPressRead(page);
+  await expect(page.locator("#appNotice")).toHaveText("客廳已確定收到");
+  await expect(page.locator("#epaperContent")).toContainText("先看這則");
+  await expect(page.locator("#epaperContent")).not.toContainText("下一則還在等");
+  await expectStage(page, "先看這則", "confirmed");
+  await expectStage(page, "下一則還在等", "sent");
+  const stored = await page.evaluate(() => window.ecare.snapshot().messages.find((item) => item.body === "先看這則"));
+  expect(stored.confirmedAt).toBeTruthy();
+});
+
 test("未連線時不能從已顯示推進到已確定收到", async ({ page }) => {
   await openLoggedOut(page);
   await register(page, "離線家");
@@ -384,7 +422,7 @@ test("未連線時不能從已顯示推進到已確定收到", async ({ page }) 
   // 從右上角 Wi-Fi 面板直接中斷連線
   await page.locator("#appConnStatus").click();
   await page.locator("#btnQuickWifiDisconnect").click();
-  await page.locator("#btnDeviceRead").click();
+  await longPressRead(page);
   await expect(page.locator("#appNotice")).toContainText("尚未連上 Wi-Fi");
   await expectStage(page, "先上看看", "displayed");
   const item = await page.evaluate(() => window.ecare.snapshot().messages[0]);
